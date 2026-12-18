@@ -1100,7 +1100,7 @@ export class TraumaSandboxEngine {
 
   addTouchLookDelta(dx: number, dy: number) {
     if (this.phase !== 'playing' || this.isKnockedOut()) return;
-    const sens = 0.0042 * this.sensitivity;
+    const sens = 0.0052 * this.sensitivity;
     this.playerYaw -= dx * sens;
     this.playerPitch = Math.max(
       -1.45,
@@ -2150,9 +2150,12 @@ export class TraumaSandboxEngine {
         this.phys.limbs.rightLeg.fractured && !this.phys.limbs.rightLeg.splinted;
       const limpMult =
         leftBroken || rightBroken ? (leftBroken && rightBroken ? 0.35 : 0.58) : 1.0;
+      const touchSprint =
+        this.touchMove.y < -0.82 &&
+        Math.hypot(this.touchMove.x, this.touchMove.y) > 0.88;
       const sprintMult =
         controlsActive &&
-        this.keys.has('ShiftLeft') &&
+        (this.keys.has('ShiftLeft') || touchSprint) &&
         !this.isCrouching &&
         !leftBroken &&
         !rightBroken &&
@@ -2503,7 +2506,11 @@ export class TraumaSandboxEngine {
       }
     }
 
-    const playerMovingFast = len > 0.4 && this.keys.has('ShiftLeft') && !this.isCrouching;
+    const touchFast =
+      this.touchMove.y < -0.82 &&
+      Math.hypot(this.touchMove.x, this.touchMove.y) > 0.88;
+    const playerMovingFast =
+      len > 0.4 && (this.keys.has('ShiftLeft') || touchFast) && !this.isCrouching;
     if (playerMovingFast) {
       this.botManager.alertBotsToGunshot(this.playerPos, 7.5);
     }

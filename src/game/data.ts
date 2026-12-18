@@ -433,40 +433,55 @@ export const DEFAULT_HUD_LAYOUT: HudLayoutConfig = {
   sensitivity: 1.0,
   muted: false,
   widgets: {
-    vitals: { xPct: 2, yPct: 3, scale: 1, opacity: 0.94, visible: true },
+    vitals: { xPct: 2, yPct: 2, scale: 1, opacity: 0.94, visible: true },
     weapon: { xPct: 98, yPct: 96, scale: 1, opacity: 0.94, visible: true },
-    joystick: { xPct: 12, yPct: 76, scale: 1, opacity: 0.85, visible: true },
-    btn_fire: { xPct: 86, yPct: 74, scale: 1.05, opacity: 0.9, visible: true },
-    btn_ads: { xPct: 74, yPct: 79, scale: 0.95, opacity: 0.88, visible: true },
-    btn_reload: { xPct: 91, yPct: 58, scale: 0.9, opacity: 0.88, visible: true },
-    btn_jump: { xPct: 88, yPct: 43, scale: 0.9, opacity: 0.85, visible: true },
-    btn_crouch: { xPct: 76, yPct: 90, scale: 0.9, opacity: 0.85, visible: true },
-    btn_interact: { xPct: 50, yPct: 68, scale: 1, opacity: 0.95, visible: true },
-    btn_med: { xPct: 16, yPct: 30, scale: 0.95, opacity: 0.92, visible: true },
-    btn_inventory: { xPct: 16, yPct: 40, scale: 0.95, opacity: 0.92, visible: true },
-    btn_gesture: { xPct: 6, yPct: 50, scale: 0.95, opacity: 0.9, visible: true },
-    btn_crusher_push: { xPct: 72, yPct: 64, scale: 0.95, opacity: 0.9, visible: true },
+    joystick: { xPct: 14, yPct: 75, scale: 1, opacity: 0.88, visible: true },
+    btn_fire: { xPct: 86, yPct: 68, scale: 1.08, opacity: 0.92, visible: true },
+    btn_ads: { xPct: 71, yPct: 73, scale: 0.95, opacity: 0.9, visible: true },
+    btn_reload: { xPct: 91, yPct: 48, scale: 0.92, opacity: 0.9, visible: true },
+    btn_jump: { xPct: 76, yPct: 52, scale: 0.92, opacity: 0.88, visible: true },
+    btn_crouch: { xPct: 86, yPct: 88, scale: 0.92, opacity: 0.88, visible: true },
+    btn_interact: { xPct: 50, yPct: 60, scale: 1, opacity: 0.96, visible: true },
+    btn_med: { xPct: 37, yPct: 90, scale: 0.95, opacity: 0.94, visible: true },
+    btn_inventory: { xPct: 50, yPct: 90, scale: 0.95, opacity: 0.94, visible: true },
+    btn_gesture: { xPct: 63, yPct: 90, scale: 0.95, opacity: 0.92, visible: true },
+    btn_crusher_push: { xPct: 70, yPct: 57, scale: 0.95, opacity: 0.92, visible: true },
   },
 };
 
-export const HUD_STORAGE_KEY = 'trauma_sandbox_hud_v2';
+export const HUD_STORAGE_KEY = 'trauma_sandbox_hud_v3';
 
 export function loadHudLayout(): HudLayoutConfig {
   try {
-    const raw =
-      localStorage.getItem(HUD_STORAGE_KEY) ??
+    const rawV3 = localStorage.getItem(HUD_STORAGE_KEY);
+    if (rawV3) {
+      const parsed = JSON.parse(rawV3) as Partial<HudLayoutConfig>;
+      return {
+        controlMode: parsed.controlMode ?? DEFAULT_HUD_LAYOUT.controlMode,
+        sensitivity: parsed.sensitivity ?? DEFAULT_HUD_LAYOUT.sensitivity,
+        muted: parsed.muted ?? DEFAULT_HUD_LAYOUT.muted,
+        widgets: {
+          ...structuredClone(DEFAULT_HUD_LAYOUT.widgets),
+          ...(parsed.widgets ?? {}),
+        },
+      };
+    }
+
+    // Migrate basic preferences from v2/v1 while resetting broken v2 coordinates to v3
+    const legacyRaw =
+      localStorage.getItem('trauma_sandbox_hud_v2') ??
       localStorage.getItem('trauma_sandbox_hud_v1');
-    if (!raw) return structuredClone(DEFAULT_HUD_LAYOUT);
-    const parsed = JSON.parse(raw) as Partial<HudLayoutConfig>;
-    return {
-      controlMode: parsed.controlMode ?? DEFAULT_HUD_LAYOUT.controlMode,
-      sensitivity: parsed.sensitivity ?? DEFAULT_HUD_LAYOUT.sensitivity,
-      muted: parsed.muted ?? DEFAULT_HUD_LAYOUT.muted,
-      widgets: {
-        ...structuredClone(DEFAULT_HUD_LAYOUT.widgets),
-        ...(parsed.widgets ?? {}),
-      },
-    };
+    if (legacyRaw) {
+      const legacy = JSON.parse(legacyRaw) as Partial<HudLayoutConfig>;
+      return {
+        ...structuredClone(DEFAULT_HUD_LAYOUT),
+        controlMode: legacy.controlMode ?? DEFAULT_HUD_LAYOUT.controlMode,
+        sensitivity: legacy.sensitivity ?? DEFAULT_HUD_LAYOUT.sensitivity,
+        muted: legacy.muted ?? DEFAULT_HUD_LAYOUT.muted,
+      };
+    }
+
+    return structuredClone(DEFAULT_HUD_LAYOUT);
   } catch {
     return structuredClone(DEFAULT_HUD_LAYOUT);
   }

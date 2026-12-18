@@ -176,7 +176,31 @@ export const MedicalModal: React.FC<MedicalModalProps> = ({
   onTakeAntibiotics,
   onPerformCpr,
 }) => {
-  const [selectedLimb, setSelectedLimb] = useState<LimbId>('torso');
+  const [selectedLimb, setSelectedLimb] = useState<LimbId>(() => {
+    const order: LimbId[] = [
+      'torso',
+      'head',
+      'leftArm',
+      'rightArm',
+      'leftLeg',
+      'rightLeg',
+    ];
+    let best: LimbId = 'torso';
+    let bestScore = -1;
+    for (const id of order) {
+      const l = phys.limbs[id];
+      const score =
+        getEffectiveLimbBleed(phys, l) * 10 +
+        (l.shrapnel > 0 ? 15 : 0) +
+        (l.fractured && !l.splinted ? 12 : 0) +
+        (100 - l.skin) * 0.2;
+      if (score > bestScore) {
+        bestScore = score;
+        best = id;
+      }
+    }
+    return best;
+  });
   const [armedItemUid, setArmedItemUid] = useState<string | null>(null);
   const [hoveredDropLimb, setHoveredDropLimb] = useState<LimbId | null>(null);
   const [hoveredShrapnelLimb, setHoveredShrapnelLimb] = useState<LimbId | null>(
@@ -190,7 +214,18 @@ export const MedicalModal: React.FC<MedicalModalProps> = ({
   const [activeTreatment, setActiveTreatment] =
     useState<ActiveTreatment | null>(null);
 
-  // Pointer drag state for inventory -> body doll
+  const [isNarrowScreen, setIsNarrowScreen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 1024 : false,
+  );
+  const [mobileTab, setMobileTab] = useState<'treat' | 'monitor'>('treat');
+
+  useEffect(() => {
+    const onResize = () => setIsNarrowScreen(window.innerWidth < 1024);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // Pointer drag state for inventory -> body doll (desktop)
   const [dragState, setDragState] = useState<DragState | null>(null);
   const dragRef = useRef<DragState | null>(null);
 
@@ -362,7 +397,7 @@ export const MedicalModal: React.FC<MedicalModalProps> = ({
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [phys.heartRateBpm, phys.consciousness, phys.overdose]);
+  }, [phys.heartRateBpm, phys.consciousness, phys.overdose, isNarrowScreen, mobileTab]);
 
   const backpackMeds = useMemo(
     () =>
@@ -525,6 +560,7 @@ export const MedicalModal: React.FC<MedicalModalProps> = ({
     item: GridInventoryItem,
     e: React.PointerEvent,
   ) => {
+    if (isNarrowScreen) return;
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     e.preventDefault();
     const initial: DragState = {
@@ -726,8 +762,8 @@ export const MedicalModal: React.FC<MedicalModalProps> = ({
     lastTweezerY.current = ny;
 
     // Wall hit or violent yank penalty
-    const hitWall = Math.abs(nx - safeCenterX) > 22;
-    const violentPull = jumpUp > 24;
+    const hitWall = Math.abs(nx - safeCenterX) > 23;
+    const violentPull = jumpUp > 26;
     if (hitWall || violentPull) {
       const now = performance.now();
       if (now - lastSlipAt.current > 480) {
@@ -921,15 +957,104 @@ export const MedicalModal: React.FC<MedicalModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center p-2 sm:p-3 pointer-events-auto overflow-y-auto"
+      className={`fixed inset-0 z-40 flex items-center justify-center pointer-events-auto ${
+        isNarrowScreen ? 'p-1.5 sm:p-2 overflow-hidden' : 'p-3 overflow-y-auto'
+      }`}
       style={{
         background:
-          'radial-gradient(circle at 52% 48%, rgba(28, 6, 8, 0.72) 20%, rgba(10, 4, 6, 0.93) 100%)',
+          'radial-gradient(circle at 52% 48%, rgba(28, 6, 8, 0.76) 20%, rgba(10, 4, 6, 0.94) 100%)',
       }}
     >
-      <div className="w-full max-w-6xl grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch my-auto">
+      <div
+        className={`w-full ${
+          isNarrowScreen
+            ? 'max-w-3xl h-[96dvh] flex flex-col gap-2 rounded-lg bg-[#0d1219]/96 border border-white/15 p-2 shadow-2xl overflow-hidden'
+            : 'max-w-6xl grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch my-auto'
+        }`}
+      >
+        {/* MOBILE STICKY HEADER + SEGMENTED TABS (< 1024px) */}
+        {isNarrowScreen && (
+          <div className="shrink-0 space-y-1.5 border-b border-white/10 pb-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0 font-mono-num text-[11px]">
+                <span className="font-bold text-red-400">
+                  🩸{(phys.bloodVolumeMl / 1000).toFixed(2)}L
+                </span>
+                {totalBleedLMin > 0.02 && (
+                  <span className="font-bold text-red-300 animate-pulse">
+                    -{totalBleedLMin.toFixed(2)}/m
+                  </span>
+                )}
+                <span
+                  className={`font-bold ${
+                    phys.consciousnessPct < 45 ? 'text-red-400' : 'text-sky-300'
+                  }`}
+                >
+                  🧠{Math.round(phys.consciousnessPct)}%
+                </span>
+                <span className="text-emerald-400 font-bold hidden xs:inline">
+                  ♥{Math.round(phys.heartRateBpm)}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={onOpenInventory}
+                  className="min-h-[44px] px-2.5 rounded bg-[#18202a] hover:bg-[#232e3d] border border-sky-400/40 text-sky-300 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <Backpack className="w-4 h-4" />
+                  <span>Сумка</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="min-h-[44px] min-w-[44px] px-2.5 rounded bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
+                  aria-label="Закрити"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {!activeTreatment && (
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setMobileTab('treat')}
+                  className={`min-h-[44px] rounded text-xs font-bold border transition-colors cursor-pointer ${
+                    mobileTab === 'treat'
+                      ? 'bg-sky-600/25 border-sky-400 text-white'
+                      : 'bg-[#121822] border-white/10 text-slate-300'
+                  }`}
+                >
+                  Лікування і Тіло
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMobileTab('monitor')}
+                  className={`min-h-[44px] rounded text-xs font-bold border transition-colors cursor-pointer ${
+                    mobileTab === 'monitor'
+                      ? 'bg-emerald-600/25 border-emerald-400 text-emerald-200'
+                      : 'bg-[#121822] border-white/10 text-slate-300'
+                  }`}
+                >
+                  Монітор · Органи ({Math.round(phys.organHealth)}%)
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* LEFT COLUMN: UNI-HEALTH v2.09 CRT Phosphor-Green Monitor */}
-        <div className="lg:col-span-4 rounded-sm bg-[#232930] border-2 border-[#47515c] p-2 shadow-2xl flex flex-col gap-1.5 font-mono-num">
+        {(!isNarrowScreen || (mobileTab === 'monitor' && !activeTreatment)) && (
+          <div
+            className={`${
+              isNarrowScreen
+                ? 'flex-1 overflow-y-auto overscroll-contain space-y-2'
+                : 'lg:col-span-4'
+            } rounded-sm bg-[#232930] border-2 border-[#47515c] p-2 shadow-2xl flex flex-col gap-1.5 font-mono-num`}
+          >
           <div className="bg-[#0a1611] border border-[#3a4a42] px-2.5 py-1.5 text-[#4ade80]">
             <div className="text-[13px] font-extrabold tracking-widest leading-none">
               {mTxt('EXPERIMENT')}
@@ -1207,44 +1332,68 @@ export const MedicalModal: React.FC<MedicalModalProps> = ({
               <button
                 type="button"
                 onClick={() => onToggleTourniquet(selectedLimb)}
-                className="mt-2 w-full min-h-[34px] px-2 py-1 rounded bg-amber-600/90 hover:bg-amber-500 text-white text-[11px] font-bold cursor-pointer"
+                className="mt-2 w-full min-h-[44px] px-2 py-1 rounded bg-amber-600/90 hover:bg-amber-500 text-white text-[11px] font-bold cursor-pointer"
               >
                 Зняти турнікет з «{LIMB_META[selectedLimb].nameUk}»
               </button>
             )}
           </div>
         </div>
+        )}
 
+        {/* MOBILE TREATMENT WRAPPER (Side-by-Side on Landscape Phones, Stacked on Portrait, 'contents' on Desktop) */}
+        <div
+          className={
+            isNarrowScreen
+              ? mobileTab === 'treat' && !activeTreatment
+                ? 'flex-1 min-h-0 flex flex-col sm:grid sm:grid-cols-12 gap-2 overflow-hidden'
+                : mobileTab === 'treat' || Boolean(activeTreatment)
+                  ? 'flex-1 min-h-0 flex flex-col overflow-hidden'
+                  : 'hidden'
+              : 'contents'
+          }
+        >
         {/* CENTER COLUMN: Always-Visible Anatomical Doll OR Active Treatment Mini-Game */}
-        <div className="lg:col-span-4 flex flex-col justify-between items-center gap-2 py-1 relative">
-          {/* Top Controls */}
-          <div className="w-full flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={onOpenInventory}
-              className="min-h-[44px] px-3 rounded bg-[#18202a]/95 hover:bg-[#232e3d] border border-sky-400/40 text-sky-300 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-            >
-              <Backpack className="w-4 h-4" />
-              <span>Рюкзак (I)</span>
-            </button>
+        {(!isNarrowScreen || mobileTab === 'treat' || Boolean(activeTreatment)) && (
+        <div
+          className={`${
+            isNarrowScreen
+              ? activeTreatment
+                ? 'flex-1 min-h-0 flex flex-col gap-2 overflow-y-auto overscroll-contain'
+                : 'sm:col-span-6 shrink-0 sm:overflow-y-auto flex flex-col gap-2 min-h-0'
+              : 'lg:col-span-4 flex flex-col justify-between items-center gap-2 py-1 relative'
+          }`}
+        >
+          {/* Desktop Top Controls */}
+          {!isNarrowScreen && (
+            <div className="w-full flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={onOpenInventory}
+                className="min-h-[44px] px-3 rounded bg-[#18202a]/95 hover:bg-[#232e3d] border border-sky-400/40 text-sky-300 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Backpack className="w-4 h-4" />
+                <span>Рюкзак (I)</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={onClose}
-              className="min-h-[44px] px-3 rounded bg-[#1b2028]/95 hover:bg-[#28303c] border border-white/20 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-              <span>Закрити (Tab)</span>
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={onClose}
+                className="min-h-[44px] px-3 rounded bg-[#1b2028]/95 hover:bg-[#28303c] border border-white/20 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+                <span>Закрити (Tab)</span>
+              </button>
+            </div>
+          )}
 
           {(phys.consciousness === 'cardiacArrest' ||
             phys.consciousness === 'unconscious' ||
             phys.consciousnessPct < 45) && (
-            <div className="w-full px-3 py-2 rounded bg-red-950/92 border border-red-500/70 flex items-center justify-between gap-2 text-xs text-red-100">
-              <div className="flex items-center gap-1.5 font-bold">
+            <div className="w-full px-2.5 py-1.5 rounded bg-red-950/92 border border-red-500/70 flex items-center justify-between gap-2 text-xs text-red-100 shrink-0">
+              <div className="flex items-center gap-1.5 font-bold min-w-0">
                 <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
-                <span>
+                <span className="truncate">
                   {phys.consciousness === 'cardiacArrest'
                     ? `ЗУПИНКА СЕРЦЯ (${Math.max(0, Math.ceil(16 - phys.cardiacArrestTimer))}с)`
                     : 'Критичний шок / непритомність!'}
@@ -1253,7 +1402,7 @@ export const MedicalModal: React.FC<MedicalModalProps> = ({
               <button
                 type="button"
                 onClick={onPerformCpr}
-                className="min-h-[36px] px-2.5 py-1 rounded bg-red-600 hover:bg-red-500 text-white font-bold flex items-center gap-1 cursor-pointer"
+                className="min-h-[40px] px-3 py-1 rounded bg-red-600 hover:bg-red-500 text-white font-bold flex items-center gap-1 cursor-pointer shrink-0"
               >
                 <Activity className="w-3.5 h-3.5" />
                 <span>CPR</span>
@@ -1262,14 +1411,14 @@ export const MedicalModal: React.FC<MedicalModalProps> = ({
           )}
 
           {phys.overdose !== 'none' && (
-            <div className="w-full px-3 py-1.5 rounded bg-purple-950/90 border border-purple-400/60 text-xs text-purple-100 font-semibold text-center">
+            <div className="w-full px-2.5 py-1 rounded bg-purple-950/90 border border-purple-400/60 text-[11px] text-purple-100 font-semibold text-center shrink-0">
               ПЕРЕДОЗ: {phys.overdoseReason} — введіть Налоксон!
             </div>
           )}
 
           {noticeMsg && (
             <div
-              className={`w-full px-3 py-1.5 rounded border text-xs font-semibold text-center ${
+              className={`w-full px-2.5 py-1 rounded border text-[11px] font-semibold text-center shrink-0 ${
                 noticeMsg.tone === 'ok'
                   ? 'bg-emerald-950/90 border-emerald-400/60 text-emerald-100'
                   : 'bg-amber-950/92 border-amber-400/70 text-amber-100'
@@ -1279,59 +1428,69 @@ export const MedicalModal: React.FC<MedicalModalProps> = ({
             </div>
           )}
 
-          {/* CENTER BODY DOLL — ALWAYS VISIBLE UNLESS INSIDE A DROPPED MINI-GAME */}
+          {/* CENTER BODY DOLL — SIDE-BY-SIDE LIMB PANEL ON MOBILE OR FULL DOLL ON DESKTOP */}
           {!activeTreatment ? (
-            <div className="relative flex flex-col items-center justify-center w-full flex-1 bg-[#0a0d12]/65 border border-white/10 rounded p-2">
-              {/* Target / Armed / Shrapnel prompt above doll */}
-              <div className="min-h-[28px] flex items-center justify-center mb-1">
-                {dragState?.moved && hoveredDropLimb && dragState.item.medId ? (
-                  <div
-                    className={`px-3 py-1 rounded border text-xs font-bold shadow ${
-                      isTreatmentValid(
+            <div
+              className={`relative w-full bg-[#0a0d12]/65 border border-white/10 rounded p-2 ${
+                isNarrowScreen
+                  ? 'grid grid-cols-12 gap-2 items-center'
+                  : 'flex flex-col items-center justify-center flex-1'
+              }`}
+            >
+              {!isNarrowScreen && (
+                <div className="min-h-[28px] flex items-center justify-center mb-1">
+                  {dragState?.moved && hoveredDropLimb && dragState.item.medId ? (
+                    <div
+                      className={`px-3 py-1 rounded border text-xs font-bold shadow ${
+                        isTreatmentValid(
+                          dragState.item.medId,
+                          hoveredDropLimb,
+                          phys,
+                          inventory,
+                        ).ok
+                          ? 'bg-sky-950/95 border-sky-400 text-sky-100'
+                          : 'bg-red-950/95 border-red-400 text-red-100'
+                      }`}
+                    >
+                      {isTreatmentValid(
                         dragState.item.medId,
                         hoveredDropLimb,
                         phys,
                         inventory,
                       ).ok
-                        ? 'bg-sky-950/95 border-sky-400 text-sky-100'
-                        : 'bg-red-950/95 border-red-400 text-red-100'
-                    }`}
-                  >
-                    {isTreatmentValid(
-                      dragState.item.medId,
-                      hoveredDropLimb,
-                      phys,
-                      inventory,
-                    ).ok
-                      ? `Застосувати на: ${LIMB_META[hoveredDropLimb].nameUk}`
-                      : isTreatmentValid(
-                          dragState.item.medId,
-                          hoveredDropLimb,
-                          phys,
-                          inventory,
-                        ).reason}
-                  </div>
-                ) : armedItem ? (
-                  <div className="px-3 py-1 rounded bg-sky-950/90 border border-sky-400/70 text-xs font-semibold text-sky-100">
-                    Обрано: <span className="font-bold">{armedItem.nameUk}</span> — натисніть на частину тіла
-                  </div>
-                ) : hoveredShrapnelLimb &&
-                  phys.limbs[hoveredShrapnelLimb].shrapnel > 0 ? (
-                  <div className="px-2.5 py-1 rounded bg-[#0c1015] border border-white/70 text-xs font-bold text-white shadow-lg">
-                    Витягти уламок / Remove shrapnel (
-                    {phys.limbs[hoveredShrapnelLimb].shrapnel})
-                  </div>
-                ) : (
-                  <div className="text-[11px] text-slate-300 text-center">
-                    Перетягніть предмет з рюкзака справа на потрібну частину тіла
-                  </div>
-                )}
-              </div>
+                        ? `Застосувати на: ${LIMB_META[hoveredDropLimb].nameUk}`
+                        : isTreatmentValid(
+                            dragState.item.medId,
+                            hoveredDropLimb,
+                            phys,
+                            inventory,
+                          ).reason}
+                    </div>
+                  ) : armedItem ? (
+                    <div className="px-3 py-1 rounded bg-sky-950/90 border border-sky-400/70 text-xs font-semibold text-sky-100">
+                      Обрано: <span className="font-bold">{armedItem.nameUk}</span> — натисніть на частину тіла
+                    </div>
+                  ) : hoveredShrapnelLimb &&
+                    phys.limbs[hoveredShrapnelLimb].shrapnel > 0 ? (
+                    <div className="px-2.5 py-1 rounded bg-[#0c1015] border border-white/70 text-xs font-bold text-white shadow-lg">
+                      Витягти уламок / Remove shrapnel (
+                      {phys.limbs[hoveredShrapnelLimb].shrapnel})
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-slate-300 text-center">
+                      Перетягніть предмет з рюкзака справа на потрібну частину тіла
+                    </div>
+                  )}
+                </div>
+              )}
 
-              <svg
-                viewBox="0 0 220 290"
-                className="w-60 h-72 sm:w-64 sm:h-80 select-none touch-none"
-              >
+              <div className={isNarrowScreen ? 'col-span-5 flex justify-center' : ''}>
+                <svg
+                  viewBox="0 0 220 290"
+                  className={`${
+                    isNarrowScreen ? 'w-28 h-36 sm:w-32 sm:h-40' : 'w-60 h-72 sm:w-64 sm:h-80'
+                  } select-none touch-none`}
+                >
                 {/* Head */}
                 <rect
                   data-limb-id="head"
@@ -1532,10 +1691,107 @@ export const MedicalModal: React.FC<MedicalModalProps> = ({
                   },
                 )}
               </svg>
-
-              <div className="text-[11px] text-slate-400 text-center">
-                Клік по уламку на тілі запускає витягування пінцетом
               </div>
+
+              {/* Mobile Quick 6-Limb Selector + Limb Status right beside Doll */}
+              {isNarrowScreen ? (
+                <div className="col-span-7 flex flex-col gap-1.5 min-w-0">
+                  <div className="grid grid-cols-2 gap-1">
+                    {(
+                      [
+                        ['head', 'Голова'],
+                        ['torso', 'Тулуб'],
+                        ['rightArm', 'П.Рука'],
+                        ['leftArm', 'Л.Рука'],
+                        ['rightLeg', 'П.Нога'],
+                        ['leftLeg', 'Л.Нога'],
+                      ] as [LimbId, string][]
+                    ).map(([lid, shortName]) => {
+                      const l = phys.limbs[lid];
+                      const b = getEffectiveLimbBleed(phys, l);
+                      const injured =
+                        b > 0.3 || l.fractured || l.shrapnel > 0 || l.severed;
+                      const isSel = selectedLimb === lid;
+                      return (
+                        <button
+                          key={lid}
+                          type="button"
+                          onClick={() => handleLimbClick(lid)}
+                          className={`min-h-[34px] px-1.5 py-1 rounded border text-[11px] font-bold flex items-center justify-between gap-1 cursor-pointer ${
+                            isSel
+                              ? 'bg-emerald-950/90 border-emerald-400 text-white'
+                              : injured
+                                ? 'bg-red-950/55 border-red-400/50 text-red-200'
+                                : 'bg-[#121822] border-white/10 text-slate-300'
+                          }`}
+                        >
+                          <span className="truncate">{shortName}</span>
+                          <span className="text-[10px] shrink-0">
+                            {l.severed
+                              ? '✕'
+                              : b > 0.3
+                                ? '🩸'
+                                : l.shrapnel > 0
+                                  ? '📍'
+                                  : l.fractured && !l.splinted
+                                    ? '🦴'
+                                    : l.tourniquet
+                                      ? '🔒'
+                                      : '✓'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Selected Limb Live Status & Instant Actions */}
+                  <div className="rounded bg-[#091218] border border-white/15 p-1.5 text-[10px] space-y-1">
+                    <div className="flex items-center justify-between font-bold text-white">
+                      <span className="truncate">{LIMB_META[selectedLimb].nameUk}</span>
+                      <span
+                        className={`font-mono-num ${
+                          limbBleedLMin > 0.01 ? 'text-red-400' : 'text-emerald-400'
+                        }`}
+                      >
+                        {limbBleedLMin > 0.01
+                          ? `-${limbBleedLMin.toFixed(2)}L/m`
+                          : `Ш:${Math.round(limb.skin)}% · М:${Math.round(limb.muscle)}%`}
+                      </span>
+                    </div>
+                    {(limb.shrapnel > 0 || limb.tourniquet || (limb.fractured && !limb.splinted)) && (
+                      <div className="flex flex-wrap gap-1">
+                        {limb.shrapnel > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => handleDirectShrapnelClick(selectedLimb)}
+                            className="flex-1 min-h-[36px] px-2 rounded bg-amber-600/90 hover:bg-amber-500 text-white font-bold cursor-pointer"
+                          >
+                            Пінцет ({limb.shrapnel})
+                          </button>
+                        )}
+                        {limb.tourniquet && (
+                          <button
+                            type="button"
+                            onClick={() => onToggleTourniquet(selectedLimb)}
+                            className="flex-1 min-h-[36px] px-2 rounded bg-sky-700 hover:bg-sky-600 text-white font-bold cursor-pointer"
+                          >
+                            Зняти турнікет
+                          </button>
+                        )}
+                        {limb.fractured && !limb.splinted && (
+                          <span className="px-1.5 py-1 rounded bg-orange-900/70 text-orange-200 font-bold">
+                            🦴 Перелом
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="text-[11px] text-slate-400 text-center">
+                  Клік по уламку на тілі запускає витягування пінцетом
+                </div>
+              )}
             </div>
           ) : (
             /* ACTIVE INTERACTIVE MINI-GAME PANEL FOR (item, limbId) */
@@ -1569,7 +1825,7 @@ export const MedicalModal: React.FC<MedicalModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setActiveTreatment(null)}
-                  className="min-h-[36px] px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-xs text-white font-semibold cursor-pointer shrink-0"
+                  className="min-h-[44px] px-3 py-1 rounded bg-white/10 hover:bg-white/20 text-xs text-white font-semibold cursor-pointer shrink-0"
                 >
                   Назад
                 </button>
@@ -1657,7 +1913,7 @@ export const MedicalModal: React.FC<MedicalModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setActiveTreatment(null)}
-                    className="w-full min-h-[40px] px-3 py-1.5 rounded bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="w-full min-h-[44px] px-3 py-1.5 rounded bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <CheckCircle2 className="w-4 h-4" />
                     <span>Готово (зберегти залишок рулона)</span>
@@ -1929,7 +2185,7 @@ export const MedicalModal: React.FC<MedicalModalProps> = ({
                               return next;
                             });
                           }}
-                          className="min-h-[38px] px-4 py-1.5 rounded bg-amber-600 hover:bg-amber-500 disabled:opacity-40 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                          className="min-h-[44px] px-4 py-1.5 rounded bg-amber-600 hover:bg-amber-500 disabled:opacity-40 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                         >
                           <RotateCw className="w-3.5 h-3.5" />
                           <span>Прокрутити +1 оберт</span>
@@ -2047,7 +2303,7 @@ export const MedicalModal: React.FC<MedicalModalProps> = ({
                       <circle
                         cx={tweezerPos.x}
                         cy={tweezerPos.y}
-                        r="18"
+                        r="26"
                         fill="transparent"
                       />
                     </g>
@@ -2189,7 +2445,7 @@ export const MedicalModal: React.FC<MedicalModalProps> = ({
                           <button
                             type="button"
                             onClick={finishPartialSyringe}
-                            className="w-full min-h-[40px] px-3 py-1.5 rounded bg-slate-700 hover:bg-slate-600 text-xs text-white font-semibold cursor-pointer"
+                            className="w-full min-h-[44px] px-3 py-1.5 rounded bg-slate-700 hover:bg-slate-600 text-xs text-white font-semibold cursor-pointer"
                           >
                             Витягти голку ({Math.round(plungerProgress * 100)}% дози — безпечно)
                           </button>
@@ -2387,48 +2643,62 @@ export const MedicalModal: React.FC<MedicalModalProps> = ({
             </div>
           )}
 
-          {/* Moodle Strip under center panel */}
-          <div className="flex flex-wrap items-center justify-center gap-1.5">
-            {totalBleedMlSec + phys.internalBleedRate > 0.3 && (
-              <span className="px-2 py-0.5 rounded-full bg-red-900 border border-white/75 text-[11px] text-white font-bold">
-                🩸 Кровотеча
-              </span>
-            )}
-            {phys.pain > 20 && (
-              <span className="px-2 py-0.5 rounded-full bg-amber-800 border border-white/75 text-[11px] text-white font-bold">
-                ⚡ Біль
-              </span>
-            )}
-            {phys.shockLevel > 22 && (
-              <span className="px-2 py-0.5 rounded-full bg-red-950 border border-white/75 text-[11px] text-white font-bold">
-                ! Шок
-              </span>
-            )}
-            {limb.fractured && !limb.splinted && (
-              <span className="px-2 py-0.5 rounded-full bg-orange-800 border border-white/75 text-[11px] text-white font-bold">
-                🦴 Перелом
-              </span>
-            )}
-            {phys.infectionPhase === 2 && (
-              <span className="px-2 py-0.5 rounded-full bg-lime-900 border border-lime-400 text-[11px] text-lime-100 font-bold">
-                ☣ Інфекція Ф.2
-              </span>
-            )}
-          </div>
+          {/* Moodle Strip under center panel (desktop) */}
+          {!isNarrowScreen && (
+            <div className="flex flex-wrap items-center justify-center gap-1.5">
+              {totalBleedMlSec + phys.internalBleedRate > 0.3 && (
+                <span className="px-2 py-0.5 rounded-full bg-red-900 border border-white/75 text-[11px] text-white font-bold">
+                  🩸 Кровотеча
+                </span>
+              )}
+              {phys.pain > 20 && (
+                <span className="px-2 py-0.5 rounded-full bg-amber-800 border border-white/75 text-[11px] text-white font-bold">
+                  ⚡ Біль
+                </span>
+              )}
+              {phys.shockLevel > 22 && (
+                <span className="px-2 py-0.5 rounded-full bg-red-950 border border-white/75 text-[11px] text-white font-bold">
+                  ! Шок
+                </span>
+              )}
+              {limb.fractured && !limb.splinted && (
+                <span className="px-2 py-0.5 rounded-full bg-orange-800 border border-white/75 text-[11px] text-white font-bold">
+                  🦴 Перелом
+                </span>
+              )}
+              {phys.infectionPhase === 2 && (
+                <span className="px-2 py-0.5 rounded-full bg-lime-900 border border-lime-400 text-[11px] text-lime-100 font-bold">
+                  ☣ Інфекція Ф.2
+                </span>
+              )}
+            </div>
+          )}
         </div>
+        )}
 
-        {/* RIGHT COLUMN: Real Backpack Medical Inventory (Drag-to-Body-Part) */}
-        <div className="lg:col-span-4 rounded-sm bg-[#161c24]/96 border-2 border-[#39434f] p-3 flex flex-col gap-2.5 shadow-2xl">
-          <div className="flex items-center justify-between border-b border-white/10 pb-1.5">
-            <div>
-              <div className="text-xs font-bold uppercase tracking-wider text-slate-200">
-                Медикаменти з рюкзака
+        {/* RIGHT COLUMN / MOBILE LOWER DOCK: Backpack Medical Inventory (1-Tap Apply on Mobile, Drag-or-Tap on Desktop) */}
+        {(!isNarrowScreen || (mobileTab === 'treat' && !activeTreatment)) && (
+        <div
+          className={`${
+            isNarrowScreen
+              ? 'flex-1 sm:col-span-6 min-h-0 rounded bg-[#121720] border border-white/15 p-2 flex flex-col gap-2'
+              : 'lg:col-span-4 rounded-sm bg-[#161c24]/96 border-2 border-[#39434f] p-3 flex flex-col gap-2.5 shadow-2xl'
+          }`}
+        >
+          <div className="flex items-center justify-between border-b border-white/10 pb-1.5 shrink-0">
+            <div className="min-w-0">
+              <div className="text-xs font-bold uppercase tracking-wider text-slate-200 truncate">
+                {isNarrowScreen
+                  ? `Ліки → ${LIMB_META[selectedLimb].nameUk}`
+                  : 'Медикаменти з рюкзака'}
               </div>
-              <div className="text-[11px] text-slate-400">
-                Перетягніть предмет на кінцівку манекена
+              <div className="text-[11px] text-slate-400 truncate">
+                {isNarrowScreen
+                  ? 'Натисніть на предмет, щоб одразу почати лікування'
+                  : 'Перетягніть предмет на кінцівку манекена'}
               </div>
             </div>
-            <span className="font-mono-num text-[11px] text-sky-300 font-bold">
+            <span className="font-mono-num text-[11px] text-sky-300 font-bold shrink-0">
               {backpackMeds.length} слот.
             </span>
           </div>
@@ -2442,35 +2712,54 @@ export const MedicalModal: React.FC<MedicalModalProps> = ({
               <button
                 type="button"
                 onClick={onOpenInventory}
-                className="min-h-[42px] px-4 py-2 rounded bg-sky-700 hover:bg-sky-600 text-white text-xs font-bold cursor-pointer"
+                className="min-h-[44px] px-4 py-2 rounded bg-sky-700 hover:bg-sky-600 text-white text-xs font-bold cursor-pointer"
               >
                 Відкрити рюкзак (I)
               </button>
             </div>
           ) : (
-            <div className="flex-1 grid grid-cols-1 gap-1.5 max-h-[380px] overflow-y-auto pr-0.5">
+            <div
+              className={`flex-1 grid grid-cols-1 gap-1.5 overflow-y-auto overscroll-contain pr-0.5 ${
+                isNarrowScreen ? 'min-h-0 touch-pan-y' : 'max-h-[380px]'
+              }`}
+            >
               {backpackMeds.map((item) => {
                 const def = MED_ITEM_DEFS[item.medId];
                 const isArmed = armedItemUid === item.uid;
                 const isDraggingThis =
                   dragState?.moved && dragState.item.uid === item.uid;
+                const validCheck = isTreatmentValid(
+                  item.medId,
+                  selectedLimb,
+                  phys,
+                  inventory,
+                );
                 return (
                   <div
                     key={item.uid}
                     onPointerDown={(e) => handleMedCardPointerDown(item, e)}
-                    className={`min-h-[54px] px-2.5 py-1.5 rounded flex items-center gap-2.5 border transition-colors touch-none select-none cursor-grab active:cursor-grabbing ${
-                      isDraggingThis
-                        ? 'opacity-40 bg-[#1e293b] border-sky-400'
-                        : isArmed
-                          ? 'bg-[#1d2d40] border-sky-400 text-white'
-                          : 'bg-[#0e1319] border-white/15 text-slate-200 hover:bg-[#19212c] hover:border-white/30'
+                    onClick={() => {
+                      if (isNarrowScreen) {
+                        tryStartTreatment(item, selectedLimb);
+                      }
+                    }}
+                    className={`min-h-[54px] px-2.5 py-1.5 rounded flex items-center gap-2.5 border transition-colors select-none ${
+                      isNarrowScreen
+                        ? validCheck.ok
+                          ? 'bg-[#0e151f] border-sky-400/35 active:bg-[#192638] cursor-pointer'
+                          : 'bg-[#0c1015] border-white/10 opacity-60 cursor-not-allowed'
+                        : isDraggingThis
+                          ? 'opacity-40 bg-[#1e293b] border-sky-400 touch-none cursor-grabbing'
+                          : isArmed
+                            ? 'bg-[#1d2d40] border-sky-400 text-white touch-none cursor-grab'
+                            : 'bg-[#0e1319] border-white/15 text-slate-200 hover:bg-[#19212c] hover:border-white/30 touch-none cursor-grab'
                     }`}
                   >
                     <div
-                      className="w-11 h-11 rounded bg-[#080c12] border border-white/15 flex items-center justify-center shrink-0"
+                      className="w-10 h-10 rounded bg-[#080c12] border border-white/15 flex items-center justify-center shrink-0"
                       style={{ borderLeftWidth: 3, borderLeftColor: item.accentColor }}
                     >
-                      <MedItemIcon medId={item.medId} className="w-9 h-9" />
+                      <MedItemIcon medId={item.medId} className="w-8 h-8" />
                     </div>
 
                     <div className="min-w-0 flex-1">
@@ -2486,17 +2775,15 @@ export const MedicalModal: React.FC<MedicalModalProps> = ({
                       </div>
 
                       <div className="text-[10px] text-slate-400 truncate mt-0.5">
-                        {def.nameEn}
-                        {def.fluidMl > 0 ? ` · ${def.fluidMl}mL` : ''}
-                        {' · '}
-                        {(
-                          item.weightKg *
-                          item.quantity *
-                          (item.medId === 'bandage'
-                            ? Math.max(0.15, item.conditionPct / 100)
-                            : 1)
-                        ).toFixed(2)}
-                        kg
+                        {isNarrowScreen && !validCheck.ok
+                          ? validCheck.reason
+                          : `${def.nameEn}${def.fluidMl > 0 ? ` · ${def.fluidMl}mL` : ''} · ${(
+                              item.weightKg *
+                              item.quantity *
+                              (item.medId === 'bandage'
+                                ? Math.max(0.15, item.conditionPct / 100)
+                                : 1)
+                            ).toFixed(2)}kg`}
                       </div>
 
                       {item.medId === 'bandage' && (
@@ -2509,35 +2796,47 @@ export const MedicalModal: React.FC<MedicalModalProps> = ({
                       )}
                     </div>
 
-                    <Hand className="w-4 h-4 text-slate-500 shrink-0" />
+                    {isNarrowScreen ? (
+                      validCheck.ok ? (
+                        <span className="px-2 py-1 rounded bg-sky-600/85 text-white text-[10px] font-bold shrink-0">
+                          Лікув.
+                        </span>
+                      ) : null
+                    ) : (
+                      <Hand className="w-4 h-4 text-slate-500 shrink-0" />
+                    )}
                   </div>
                 );
               })}
             </div>
           )}
 
-          {/* Selected / Armed Item Quick Description Box */}
-          <div className="bg-[#0c1016] border border-white/10 rounded p-2.5 text-[11px] text-slate-300 leading-snug">
-            {armedItem && armedItem.medId ? (
-              <>
-                <div className="text-xs font-bold text-sky-400 mb-0.5">
-                  {MED_ITEM_DEFS[armedItem.medId].nameUk}
-                </div>
-                {MED_ITEM_DEFS[armedItem.medId].descUk}
-              </>
-            ) : (
-              <>
-                <div className="text-xs font-bold text-slate-200 mb-0.5">
-                  Інструкція
-                </div>
-                Потягніть будь-який бинт, шину, турнікет, пінцет чи шприц із рюкзака прямо на уражену кінцівку — відкриється інтерактивна процедура лікування.
-              </>
-            )}
-          </div>
+          {/* Selected / Armed Item Quick Description Box (Desktop only to save mobile vertical space) */}
+          {!isNarrowScreen && (
+            <div className="bg-[#0c1016] border border-white/10 rounded p-2.5 text-[11px] text-slate-300 leading-snug">
+              {armedItem && armedItem.medId ? (
+                <>
+                  <div className="text-xs font-bold text-sky-400 mb-0.5">
+                    {MED_ITEM_DEFS[armedItem.medId].nameUk}
+                  </div>
+                  {MED_ITEM_DEFS[armedItem.medId].descUk}
+                </>
+              ) : (
+                <>
+                  <div className="text-xs font-bold text-slate-200 mb-0.5">
+                    Інструкція
+                  </div>
+                  Потягніть будь-який бинт, шину, турнікет, пінцет чи шприц із рюкзака прямо на уражену кінцівку — відкриється інтерактивна процедура лікування.
+                </>
+              )}
+            </div>
+          )}
+        </div>
+        )}
         </div>
       </div>
 
-      {/* FLOATING DRAG GHOST FOLLOWING CURSOR / FINGER */}
+      {/* FLOATING DRAG GHOST FOLLOWING CURSOR / FINGER (Desktop) */}
       {dragState?.moved && dragState.item.medId && (
         <div
           className="fixed pointer-events-none z-50 -translate-x-1/2 -translate-y-1/2 px-2.5 py-1.5 rounded-md bg-[#0f172a]/95 border-2 border-sky-400 shadow-2xl flex items-center gap-2"

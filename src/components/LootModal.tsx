@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Backpack,
   HeartPulse,
@@ -34,8 +34,6 @@ interface LootModalProps {
   onClose: () => void;
 }
 
-const CELL_PX = 48;
-
 export const LootModal: React.FC<LootModalProps> = ({
   mode,
   inventory,
@@ -54,6 +52,34 @@ export const LootModal: React.FC<LootModalProps> = ({
   const [selectedSource, setSelectedSource] = useState<'backpack' | 'loot' | null>(null);
   const [draggedUid, setDraggedUid] = useState<string | null>(null);
   const [draggedSource, setDraggedSource] = useState<'backpack' | 'loot' | null>(null);
+  const [mobileTab, setMobileTab] = useState<'loot' | 'backpack'>(
+    mode === 'loot' ? 'loot' : 'backpack',
+  );
+  const [viewportW, setViewportW] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1024,
+  );
+
+  useEffect(() => {
+    setMobileTab(mode === 'loot' ? 'loot' : 'backpack');
+  }, [mode]);
+
+  useEffect(() => {
+    const onResize = () => setViewportW(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const isNarrow = viewportW < 768;
+
+  const getCellPx = (cols: number) => {
+    if (isNarrow) {
+      return Math.max(30, Math.min(46, Math.floor((viewportW - 54) / Math.max(1, cols))));
+    }
+    if (mode === 'loot' && bundle) {
+      return Math.max(36, Math.min(46, Math.floor((Math.min(896, viewportW) * 0.44 - 36) / Math.max(1, cols))));
+    }
+    return 48;
+  };
 
   const selectedItem: GridInventoryItem | null =
     selectedSource === 'backpack'
@@ -89,6 +115,9 @@ export const LootModal: React.FC<LootModalProps> = ({
     titleUk: string,
     titleEn: string,
   ) => {
+    const cellPx = getCellPx(grid.cols);
+    const compactTile = cellPx < 40;
+
     const cells: { x: number; y: number }[] = [];
     for (let y = 0; y < grid.rows; y++) {
       for (let x = 0; x < grid.cols; x++) {
@@ -104,16 +133,16 @@ export const LootModal: React.FC<LootModalProps> = ({
           : selectedItem;
 
     return (
-      <div className="bg-[#0b0f16] border border-white/15 rounded p-3 flex flex-col gap-2">
+      <div className="bg-[#0b0f16] border border-white/15 rounded p-2.5 sm:p-3 flex flex-col gap-2">
         <div className="flex items-center justify-between gap-2">
-          <div>
-            <div className="text-xs font-bold text-white uppercase tracking-wide">
+          <div className="min-w-0">
+            <div className="text-xs font-bold text-white uppercase tracking-wide truncate">
               {titleUk}
             </div>
-            <div className="text-[11px] text-slate-400">{titleEn}</div>
+            <div className="text-[11px] text-slate-400 truncate">{titleEn}</div>
           </div>
           {source === 'backpack' && (
-            <div className="text-right font-mono-num">
+            <div className="text-right font-mono-num shrink-0">
               <div
                 className={`text-xs font-bold ${
                   overweight ? 'text-red-400' : 'text-sky-300'
@@ -121,7 +150,7 @@ export const LootModal: React.FC<LootModalProps> = ({
               >
                 {inventory.totalWeightKg.toFixed(1)} / {inventory.maxWeightKg} kg
               </div>
-              <div className="w-24 h-1.5 bg-white/10 rounded overflow-hidden mt-0.5">
+              <div className="w-20 sm:w-24 h-1.5 bg-white/10 rounded overflow-hidden mt-0.5 ml-auto">
                 <div
                   className={`h-full ${
                     overweight
@@ -141,8 +170,8 @@ export const LootModal: React.FC<LootModalProps> = ({
         <div
           className="relative mx-auto select-none border border-[#2d3644] bg-[#070a0e]"
           style={{
-            width: grid.cols * CELL_PX,
-            height: grid.rows * CELL_PX,
+            width: grid.cols * cellPx,
+            height: grid.rows * cellPx,
           }}
         >
           {/* Background Grid Cells */}
@@ -181,13 +210,13 @@ export const LootModal: React.FC<LootModalProps> = ({
                   setSelectedSource(null);
                 }}
                 style={{
-                  left: x * CELL_PX,
-                  top: y * CELL_PX,
-                  width: CELL_PX,
-                  height: CELL_PX,
+                  left: x * cellPx,
+                  top: y * cellPx,
+                  width: cellPx,
+                  height: cellPx,
                 }}
                 className={`absolute border border-[#1d2430] ${
-                  canPreview ? 'hover:bg-emerald-500/20 cursor-pointer' : ''
+                  canPreview ? 'bg-emerald-500/10 hover:bg-emerald-500/25 cursor-pointer' : ''
                 }`}
               />
             );
@@ -218,7 +247,6 @@ export const LootModal: React.FC<LootModalProps> = ({
                 onClick={(e) => {
                   e.stopPropagation();
                   if (source === 'loot') {
-                    // Single click or double click: select first, or quick-transfer if already selected
                     if (isSelected) {
                       onTransferLootItem(item.uid);
                       setSelectedUid(null);
@@ -250,17 +278,17 @@ export const LootModal: React.FC<LootModalProps> = ({
                   }
                 }}
                 style={{
-                  left: item.x * CELL_PX + 2,
-                  top: item.y * CELL_PX + 2,
-                  width: item.w * CELL_PX - 4,
-                  height: item.h * CELL_PX - 4,
+                  left: item.x * cellPx + 2,
+                  top: item.y * cellPx + 2,
+                  width: item.w * cellPx - 4,
+                  height: item.h * cellPx - 4,
                   borderColor: isSelected
                     ? '#ffffff'
                     : isEquipped
                       ? '#ef4444'
                       : item.accentColor,
                 }}
-                className={`absolute rounded-sm border bg-[#141b25]/96 p-1 flex flex-col justify-between cursor-pointer overflow-hidden shadow ${
+                className={`absolute rounded-sm border bg-[#141b25]/96 p-0.5 sm:p-1 flex flex-col justify-between cursor-pointer overflow-hidden shadow ${
                   isSelected ? 'ring-2 ring-white z-10' : ''
                 }`}
                 title={`${item.nameUk} (${item.weightKg.toFixed(2)} kg)`}
@@ -268,29 +296,41 @@ export const LootModal: React.FC<LootModalProps> = ({
                 {item.medId && (
                   <MedItemIcon
                     medId={item.medId}
-                    className="absolute inset-0 m-auto w-7 h-7 opacity-85 pointer-events-none"
+                    className={`absolute inset-0 m-auto opacity-85 pointer-events-none ${
+                      compactTile ? 'w-5 h-5' : 'w-7 h-7'
+                    }`}
                   />
                 )}
                 {item.category === 'backpack' && (
                   <Backpack
-                    className="absolute inset-0 m-auto w-8 h-8 opacity-85 pointer-events-none"
+                    className={`absolute inset-0 m-auto opacity-85 pointer-events-none ${
+                      compactTile ? 'w-6 h-6' : 'w-8 h-8'
+                    }`}
                     style={{ color: item.accentColor }}
                   />
                 )}
                 <div className="relative z-10 flex items-start justify-between gap-1 leading-none">
                   <span
-                    className="text-[9px] font-bold text-white truncate drop-shadow"
+                    className={`${
+                      compactTile ? 'text-[8px]' : 'text-[9px]'
+                    } font-bold text-white truncate drop-shadow`}
                     style={{ color: item.accentColor }}
                   >
                     {item.nameUk}
                   </span>
                 </div>
 
-                <div className="relative z-10 flex items-end justify-between text-[9px] font-mono-num leading-none">
-                  <span className="text-slate-300 bg-[#0b0f16]/80 px-0.5 rounded">
-                    {item.weightKg.toFixed(1)}kg
-                  </span>
-                  <span className="font-bold text-slate-100 bg-[#0b0f16]/80 px-0.5 rounded">
+                <div
+                  className={`relative z-10 flex items-end justify-between font-mono-num leading-none ${
+                    compactTile ? 'text-[8px]' : 'text-[9px]'
+                  }`}
+                >
+                  {!compactTile && (
+                    <span className="text-slate-300 bg-[#0b0f16]/80 px-0.5 rounded">
+                      {item.weightKg.toFixed(1)}kg
+                    </span>
+                  )}
+                  <span className="font-bold text-slate-100 bg-[#0b0f16]/80 px-0.5 rounded ml-auto">
                     {item.medId === 'bandage'
                       ? `${Math.round(item.conditionPct)}%`
                       : item.backpackTier
@@ -317,151 +357,188 @@ export const LootModal: React.FC<LootModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center p-2 sm:p-4 bg-[#070a0f]/82 pointer-events-auto overflow-y-auto">
-      <div className="w-full max-w-4xl rounded-lg bg-[#0f151e] border border-white/15 shadow-2xl overflow-hidden my-auto">
+    <div className="fixed inset-0 z-40 flex items-center justify-center p-1.5 sm:p-4 bg-[#070a0f]/86 pointer-events-auto overflow-hidden">
+      <div className="w-full max-w-4xl max-h-[96dvh] rounded-lg bg-[#0f151e] border border-white/15 shadow-2xl flex flex-col overflow-hidden">
         {/* Top Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-white/10 bg-[#0a0e14]">
-          <div className="flex items-center gap-2.5">
+        <div className="flex items-center justify-between gap-2 px-3 sm:px-4 py-2.5 border-b border-white/10 bg-[#0a0e14] shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
             {mode === 'loot' ? (
-              <PackageOpen className="w-5 h-5 text-amber-400" />
+              <PackageOpen className="w-5 h-5 text-amber-400 shrink-0" />
             ) : (
-              <Backpack className="w-5 h-5 text-sky-400" />
+              <Backpack className="w-5 h-5 text-sky-400 shrink-0" />
             )}
-            <div>
-              <h3 className="font-display text-sm font-bold text-white">
+            <div className="min-w-0">
+              <h3 className="font-display text-xs sm:text-sm font-bold text-white truncate">
                 {mode === 'loot' && bundle
                   ? bundle.labelUk
-                  : 'Рюкзак і Спорядження · Tactical Grid Inventory'}
+                  : 'Рюкзак і Спорядження'}
               </h3>
-              <p className="text-[11px] text-slate-400">
-                Перетягуйте предмети в ячейки · Подвійний клік — взяти або екіпірувати
+              <p className="hidden sm:block text-[11px] text-slate-400">
+                Торкніться предмета, щоб перемістити, взяти чи застосувати
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={onOpenMedical}
-              className="min-h-[40px] px-3 rounded bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-500/40 text-emerald-300 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[44px] px-3 rounded bg-emerald-950/85 hover:bg-emerald-900 border border-emerald-500/45 text-emerald-300 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
             >
               <HeartPulse className="w-4 h-4" />
-              <span>Здоров’я (Tab)</span>
+              <span className="hidden sm:inline">Здоров’я (Tab)</span>
+              <span className="sm:hidden">Мед</span>
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[40px] px-3 rounded bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[44px] min-w-[44px] px-3 rounded bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+              aria-label="Закрити"
             >
               <X className="w-4 h-4" />
-              <span>Закрити</span>
+              <span className="hidden sm:inline">Закрити</span>
             </button>
           </div>
         </div>
 
+        {/* Mobile Segmented Tabs when looting */}
+        {isNarrow && mode === 'loot' && bundle && (
+          <div className="grid grid-cols-2 gap-1.5 p-2 bg-[#0b0f16] border-b border-white/10 shrink-0">
+            <button
+              type="button"
+              onClick={() => setMobileTab('loot')}
+              className={`min-h-[44px] px-2 rounded text-xs font-bold border transition-colors cursor-pointer truncate ${
+                mobileTab === 'loot'
+                  ? 'bg-amber-600/25 border-amber-400 text-amber-200'
+                  : 'bg-[#121822] border-white/10 text-slate-300'
+              }`}
+            >
+              Лут ({bundle.grid.items.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileTab('backpack')}
+              className={`min-h-[44px] px-2 rounded text-xs font-bold border transition-colors cursor-pointer truncate ${
+                mobileTab === 'backpack'
+                  ? 'bg-sky-600/25 border-sky-400 text-sky-200'
+                  : 'bg-[#121822] border-white/10 text-slate-300'
+              }`}
+            >
+              Рюкзак ({inventory.totalWeightKg.toFixed(1)}/{inventory.maxWeightKg}kg)
+            </button>
+          </div>
+        )}
+
         {/* Grids Area */}
         <div
-          className={`p-3 sm:p-4 grid gap-4 ${
-            mode === 'loot' && bundle ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'
+          className={`flex-1 overflow-y-auto overscroll-contain p-2.5 sm:p-4 grid gap-3 ${
+            !isNarrow && mode === 'loot' && bundle ? 'grid-cols-2' : 'grid-cols-1'
           }`}
         >
           {mode === 'loot' &&
             bundle &&
+            (!isNarrow || mobileTab === 'loot') &&
             renderGrid(bundle.grid, 'loot', bundle.labelUk, bundle.labelEn)}
 
-          {renderGrid(
-            inventory.backpack,
-            'backpack',
-            `${BACKPACK_TIERS[inventory.backpackTier].nameUk} (${inventory.backpack.cols}×${inventory.backpack.rows})`,
-            overweight
-              ? 'ПЕРЕВАНТАЖЕННЯ! Рух сповільнено'
-              : 'Натисніть предмет -> клікніть вільну клітинку для переміщення',
-          )}
+          {(!isNarrow || mode !== 'loot' || mobileTab === 'backpack') &&
+            renderGrid(
+              inventory.backpack,
+              'backpack',
+              `${BACKPACK_TIERS[inventory.backpackTier].nameUk} (${inventory.backpack.cols}×${inventory.backpack.rows})`,
+              overweight
+                ? 'ПЕРЕВАНТАЖЕННЯ! Рух сповільнено'
+                : isNarrow
+                  ? 'Торкніться предмета, потім вільної клітинки або кнопки внизу'
+                  : 'Натисніть предмет -> клікніть вільну клітинку для переміщення',
+            )}
         </div>
 
-        {/* Selected Item Inspector & Footer Actions */}
-        <div className="px-4 py-3 border-t border-white/10 bg-[#0a0e14] flex flex-wrap items-center justify-between gap-2">
+        {/* Sticky Selected Item Inspector & Footer Actions */}
+        <div className="px-3 sm:px-4 py-2.5 border-t border-white/10 bg-[#0a0e14] flex flex-col sm:flex-row sm:items-center justify-between gap-2 shrink-0">
           {selectedItem ? (
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="font-bold text-white">{selectedItem.nameUk}</span>
-              <span className="font-mono-num text-slate-400">
-                ({selectedItem.w}×{selectedItem.h} · {selectedItem.weightKg.toFixed(2)}kg
-                {selectedItem.medId === 'bandage'
-                  ? ` · ${Math.round(selectedItem.conditionPct)}%`
-                  : selectedItem.backpackTier
-                    ? ` · ${BACKPACK_TIERS[selectedItem.backpackTier].cols}×${BACKPACK_TIERS[selectedItem.backpackTier].rows} / ${BACKPACK_TIERS[selectedItem.backpackTier].maxWeightKg}kg`
-                    : selectedItem.quantity > 1
-                      ? ` · x${selectedItem.quantity}`
-                      : ''}
-                )
-              </span>
+            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-white truncate">{selectedItem.nameUk}</span>
+                <span className="font-mono-num text-slate-400 shrink-0">
+                  {selectedItem.w}×{selectedItem.h} · {selectedItem.weightKg.toFixed(2)}kg
+                  {selectedItem.medId === 'bandage'
+                    ? ` · ${Math.round(selectedItem.conditionPct)}%`
+                    : selectedItem.backpackTier
+                      ? ` · ${BACKPACK_TIERS[selectedItem.backpackTier].cols}×${BACKPACK_TIERS[selectedItem.backpackTier].rows}`
+                      : selectedItem.quantity > 1
+                        ? ` · x${selectedItem.quantity}`
+                        : ''}
+                </span>
+              </div>
 
-              {selectedItem.category === 'backpack' && selectedSource && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (onEquipBackpackItem(selectedItem.uid, selectedSource)) {
-                      setSelectedUid(null);
-                      setSelectedSource(null);
-                    }
-                  }}
-                  className="min-h-[36px] px-3 rounded bg-sky-600 hover:bg-sky-500 text-white font-bold flex items-center gap-1 cursor-pointer"
-                >
-                  <Backpack className="w-3.5 h-3.5" />
-                  <span>Екіпірувати рюкзак</span>
-                </button>
-              )}
-
-              {selectedSource === 'loot' ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onTransferLootItem(selectedItem.uid);
-                    setSelectedUid(null);
-                    setSelectedSource(null);
-                  }}
-                  className="min-h-[36px] px-3 rounded bg-amber-600 hover:bg-amber-500 text-white font-bold flex items-center gap-1 cursor-pointer"
-                >
-                  <ArrowRightLeft className="w-3.5 h-3.5" />
-                  <span>В рюкзак</span>
-                </button>
-              ) : (
-                <>
-                  {(selectedItem.category === 'weapon' ||
-                    selectedItem.category === 'med') && (
-                    <button
-                      type="button"
-                      onClick={() => onUseBackpackItem(selectedItem.uid)}
-                      className="min-h-[36px] px-3 rounded bg-sky-600 hover:bg-sky-500 text-white font-bold flex items-center gap-1 cursor-pointer"
-                    >
-                      <Hand className="w-3.5 h-3.5" />
-                      <span>
-                        {selectedItem.category === 'weapon'
-                          ? 'Взяти в руки'
-                          : 'Відкрити медицину'}
-                      </span>
-                    </button>
-                  )}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {selectedItem.category === 'backpack' && selectedSource && (
                   <button
                     type="button"
                     onClick={() => {
-                      onDropBackpackItem(selectedItem.uid);
+                      if (onEquipBackpackItem(selectedItem.uid, selectedSource)) {
+                        setSelectedUid(null);
+                        setSelectedSource(null);
+                      }
+                    }}
+                    className="min-h-[44px] px-3 rounded bg-sky-600 hover:bg-sky-500 text-white font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Backpack className="w-4 h-4" />
+                    <span>Екіпірувати</span>
+                  </button>
+                )}
+
+                {selectedSource === 'loot' ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onTransferLootItem(selectedItem.uid);
                       setSelectedUid(null);
                       setSelectedSource(null);
                     }}
-                    className="min-h-[36px] px-3 rounded bg-red-900/80 hover:bg-red-800 border border-red-500/40 text-red-100 font-bold flex items-center gap-1 cursor-pointer"
+                    className="min-h-[44px] px-3.5 rounded bg-amber-600 hover:bg-amber-500 text-white font-bold flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Викинути</span>
+                    <ArrowRightLeft className="w-4 h-4" />
+                    <span>В рюкзак</span>
                   </button>
-                </>
-              )}
+                ) : (
+                  <>
+                    {(selectedItem.category === 'weapon' ||
+                      selectedItem.category === 'med') && (
+                      <button
+                        type="button"
+                        onClick={() => onUseBackpackItem(selectedItem.uid)}
+                        className="min-h-[44px] px-3.5 rounded bg-sky-600 hover:bg-sky-500 text-white font-bold flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Hand className="w-4 h-4" />
+                        <span>
+                          {selectedItem.category === 'weapon'
+                            ? 'Взяти в руки'
+                            : 'Лікувати'}
+                        </span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onDropBackpackItem(selectedItem.uid);
+                        setSelectedUid(null);
+                        setSelectedSource(null);
+                      }}
+                      className="min-h-[44px] px-3 rounded bg-red-900/80 hover:bg-red-800 border border-red-500/40 text-red-100 font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      <span>Викинути</span>
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           ) : (
-            <div className="text-xs text-slate-400">
+            <div className="text-[11px] sm:text-xs text-slate-400">
               {mode === 'loot'
-                ? 'Клікніть двічі по предмету в контейнері, щоб забрати його у рюкзак'
-                : 'Оберіть предмет у рюкзаку, щоб переставити, екіпірувати або викинути'}
+                ? 'Торкніться предмета двічі (або виберіть і натисніть «В рюкзак»)'
+                : 'Торкніться предмета, щоб переставити, взяти в руки або викинути'}
             </div>
           )}
 
@@ -469,9 +546,9 @@ export const LootModal: React.FC<LootModalProps> = ({
             <button
               type="button"
               onClick={onTakeAll}
-              className="min-h-[42px] px-4 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
+              className="min-h-[44px] px-4 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer shrink-0"
             >
-              Забрати все / Take All
+              Забрати все ({bundle.grid.items.length})
             </button>
           )}
         </div>

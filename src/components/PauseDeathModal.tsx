@@ -50,14 +50,14 @@ export const PauseDeathModal: React.FC<PauseDeathModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-[#070a0f]/90 pointer-events-auto">
-      <div className="w-full max-w-md rounded-lg bg-[#0e131b] border border-white/15 p-6 shadow-2xl space-y-5">
+    <div className="fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-4 bg-[#070a0f]/90 pointer-events-auto overflow-y-auto overscroll-contain">
+      <div className="w-full max-w-md max-h-[94dvh] overflow-y-auto overscroll-contain rounded-lg bg-[#0e131b] border border-white/15 p-4 sm:p-6 shadow-2xl space-y-3.5 sm:space-y-5 my-auto">
         {mode === 'dead' ? (
           <div>
             <div className="text-xs font-semibold text-red-400 uppercase tracking-wider mb-1">
               Клінічна смерть · Flatline
             </div>
-            <h2 className="font-display text-3xl font-extrabold text-white">
+            <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-white">
               ПЕРСОНАЖ ЗАГИНУВ
             </h2>
             <p className="text-sm text-slate-300 mt-2">
@@ -72,17 +72,17 @@ export const PauseDeathModal: React.FC<PauseDeathModalProps> = ({
           </div>
         ) : (
           <div>
-            <h2 className="font-display text-2xl font-bold text-white">
-              Пауза та Налаштування · Pause
+            <h2 className="font-display text-xl sm:text-2xl font-bold text-white">
+              Пауза та Налаштування
             </h2>
-            <p className="text-xs text-slate-400 mt-1">
+            <p className="text-xs text-slate-400 mt-0.5">
               Керування, чутливість та редактор інтерфейсу
             </p>
           </div>
         )}
 
         {mode === 'paused' && (
-          <div className="space-y-4">
+          <div className="space-y-3.5">
             <div>
               <label className="block text-xs text-slate-400 mb-1.5">
                 Режим керування / Control Mode
@@ -101,7 +101,7 @@ export const PauseDeathModal: React.FC<PauseDeathModalProps> = ({
                     onClick={() =>
                       onUpdateConfig({ ...hudConfig, controlMode: cm })
                     }
-                    className={`min-h-[40px] rounded text-xs font-semibold cursor-pointer ${
+                    className={`min-h-[44px] rounded text-xs font-semibold cursor-pointer ${
                       hudConfig.controlMode === cm
                         ? 'bg-red-600 text-white'
                         : 'bg-[#151c27] text-slate-300 hover:text-white'

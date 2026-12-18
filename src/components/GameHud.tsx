@@ -19,6 +19,9 @@ import {
   Maximize2,
   Minimize2,
   ExternalLink,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
 } from 'lucide-react';
 import {
   corruptText,
@@ -167,6 +170,22 @@ export const GameHud: React.FC<GameHudProps> = ({
   // Auto-detect touch capability when controlMode === 'auto'
   const isTouch = detectTouchMode(hudConfig.controlMode);
 
+  const [viewport, setViewport] = useState<{ w: number; h: number }>(() =>
+    typeof window !== 'undefined'
+      ? { w: window.innerWidth, h: window.innerHeight }
+      : { w: 1280, h: 720 },
+  );
+  const [weaponPickerOpen, setWeaponPickerOpen] = useState(false);
+
+  useEffect(() => {
+    const onResize = () =>
+      setViewport({ w: window.innerWidth, h: window.innerHeight });
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const isPortraitPhone = isTouch && viewport.w < 640;
+
   // Keyboard 'G' toggles gesture wheel on PC
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -190,10 +209,15 @@ export const GameHud: React.FC<GameHudProps> = ({
   const joyPointerId = useRef<number | null>(null);
   const joyOrigin = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const [joyKnob, setJoyKnob] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [joySprint, setJoySprint] = useState(false);
 
-  // Right-side Touch Aim Pad state
+  // Full-screen background Touch Aim Pad state
   const aimPointerId = useRef<number | null>(null);
   const lastAimPt = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+
+  // Simultaneous Fire + Aim tracking on the Fire button
+  const fireLookRef = useRef<{ id: number; x: number; y: number } | null>(null);
+  const [fireHeldUi, setFireHeldUi] = useState(false);
 
   // HUD Editor drag state
   const dragWidgetRef = useRef<{
@@ -241,9 +265,21 @@ export const GameHud: React.FC<GameHudProps> = ({
 
   const widgetStyle = (id: HudWidgetId): React.CSSProperties => {
     const w = hudConfig.widgets[id];
+    // On narrow portrait phones in live touch gameplay, lift bottom combat controls slightly above the compact bottom dock
+    let yPct = w.yPct;
+    if (
+      isPortraitPhone &&
+      !editMode &&
+      (id === 'joystick' ||
+        id === 'btn_fire' ||
+        id === 'btn_ads' ||
+        id === 'btn_crouch')
+    ) {
+      yPct = Math.min(yPct, id === 'btn_crouch' ? 76 : 69);
+    }
     return {
       left: `${w.xPct}%`,
-      top: `${w.yPct}%`,
+      top: `${yPct}%`,
       opacity: editMode ? Math.max(0.45, w.opacity) : w.opacity,
       transform: `translate(-50%, -50%) scale(${w.scale})`,
       display: !w.visible && !editMode ? 'none' : undefined,
@@ -252,6 +288,14 @@ export const GameHud: React.FC<GameHudProps> = ({
 
   const { physiology: phys, inventory, activeWeapon } = snapshot;
   const activeDef = WEAPON_DEFS[activeWeapon];
+
+  const cycleWeapon = (dir: -1 | 1) => {
+    const list = inventory.ownedWeapons;
+    if (list.length <= 1) return;
+    const idx = list.indexOf(activeWeapon);
+    const nextIdx = (idx + dir + list.length) % list.length;
+    onSelectWeapon(list[nextIdx]);
+  };
 
   const totalBleed = (Object.keys(phys.limbs) as LimbId[]).reduce(
     (sum, k) => sum + getEffectiveLimbBleed(phys, phys.limbs[k]),
@@ -506,12 +550,18 @@ export const GameHud: React.FC<GameHudProps> = ({
         />
       )}
 
-      {/* Touch Aim Pad (covers right half of viewport behind touch buttons) */}
+      {/* Touch Aim Pad (full-viewport swipe-to-look behind HUD buttons; buttons stopPropagation so multi-touch stays clean) */}
       {isTouch && !editMode && snapshot.phase === 'playing' && (
         <div
-          className="absolute top-0 right-0 w-[58%] h-full pointer-events-auto touch-none"
+          className="absolute inset-0 pointer-events-auto touch-none"
           onPointerDown={(e) => {
-            if (aimPointerId.current !== null) return;
+            if (
+              aimPointerId.current !== null ||
+              joyPointerId.current === e.pointerId ||
+              fireLookRef.current?.id === e.pointerId
+            ) {
+              return;
+            }
             aimPointerId.current = e.pointerId;
             lastAimPt.current = { x: e.clientX, y: e.clientY };
             (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -671,7 +721,12 @@ export const GameHud: React.FC<GameHudProps> = ({
       )}
 
       {/* Top-Right Compact Utility Controls (only Fullscreen & Pause when unconscious) */}
-      <div className="absolute top-3 right-3 z-35 flex items-center gap-1.5 pointer-events-auto">
+      <div
+        onPointerDown={(e) => e.stopPropagation()}
+        className={`absolute top-2 right-2 sm:top-3 sm:right-3 z-35 flex items-center pointer-events-auto ${
+          isTouch ? 'gap-1' : 'gap-1.5'
+        }`}
+      >
         {(editMode ||
           (phys.consciousness !== 'unconscious' &&
             phys.consciousness !== 'cardiacArrest')) && (
@@ -680,21 +735,28 @@ export const GameHud: React.FC<GameHudProps> = ({
               type="button"
               onClick={onAdvanceTime}
               title="Перемотати час (+4 год) [T]"
-              className="min-h-[44px] px-2.5 rounded bg-[#0b0e14]/88 hover:bg-[#171d28] border border-white/15 text-slate-200 text-[11px] font-mono-num flex items-center gap-1.5 cursor-pointer"
+              className={`${
+                isPortraitPhone ? 'min-h-[42px] px-2' : 'min-h-[44px] px-2.5'
+              } rounded bg-[#0b0e14]/88 hover:bg-[#171d28] border border-white/15 text-slate-200 text-[11px] font-mono-num flex items-center gap-1 cursor-pointer`}
             >
               {snapshot.timeOfDay >= 6 && snapshot.timeOfDay < 19 ? (
                 <Sun className="w-3.5 h-3.5 text-amber-400" />
               ) : (
                 <Moon className="w-3.5 h-3.5 text-sky-300" />
               )}
-              <span>{String(Math.floor(snapshot.timeOfDay)).padStart(2, '0')}:00</span>
+              <span className={isPortraitPhone ? 'text-[10px]' : ''}>
+                {String(Math.floor(snapshot.timeOfDay)).padStart(2, '0')}
+                {isPortraitPhone ? 'ч' : ':00'}
+              </span>
             </button>
 
             <button
               type="button"
               onClick={onCycleCamera}
               title="Змінити камеру (1P / 3P / Free) [V]"
-              className={`min-h-[44px] px-2.5 rounded border text-[11px] font-mono-num flex items-center gap-1.5 cursor-pointer ${
+              className={`${
+                isPortraitPhone ? 'min-h-[42px] px-2' : 'min-h-[44px] px-2.5'
+              } rounded border text-[11px] font-mono-num flex items-center gap-1 cursor-pointer ${
                 snapshot.cameraMode === 'free'
                   ? 'bg-sky-900/85 border-sky-400/50 text-sky-200'
                   : snapshot.cameraMode === 'third'
@@ -703,7 +765,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               }`}
             >
               <Camera className="w-3.5 h-3.5" />
-              <span>
+              <span className={isPortraitPhone ? 'text-[10px]' : ''}>
                 {snapshot.cameraMode === 'first'
                   ? '1P'
                   : snapshot.cameraMode === 'third'
@@ -716,7 +778,11 @@ export const GameHud: React.FC<GameHudProps> = ({
               type="button"
               onClick={onToggleFlashlight}
               title="Ліхтарик / Flashlight [F]"
-              className={`min-h-[44px] min-w-[44px] px-2.5 rounded border text-[11px] font-mono-num flex items-center justify-center gap-1 cursor-pointer ${
+              className={`${
+                isPortraitPhone
+                  ? 'min-h-[42px] min-w-[40px] px-2'
+                  : 'min-h-[44px] min-w-[44px] px-2.5'
+              } rounded border text-[11px] font-mono-num flex items-center justify-center gap-1 cursor-pointer ${
                 snapshot.flashlightOn
                   ? 'bg-amber-500/25 border-amber-400/60 text-amber-200'
                   : 'bg-[#0b0e14]/88 hover:bg-[#171d28] border-white/15 text-slate-300'
@@ -732,7 +798,11 @@ export const GameHud: React.FC<GameHudProps> = ({
           type="button"
           onClick={toggleFullscreen}
           title="Повний екран / Fullscreen"
-          className="min-h-[44px] min-w-[44px] px-2.5 rounded bg-[#0b0e14]/88 hover:bg-[#171d28] border border-white/15 text-slate-200 flex items-center justify-center cursor-pointer"
+          className={`${
+            isPortraitPhone
+              ? 'min-h-[42px] min-w-[40px] px-2'
+              : 'min-h-[44px] min-w-[44px] px-2.5'
+          } rounded bg-[#0b0e14]/88 hover:bg-[#171d28] border border-white/15 text-slate-200 flex items-center justify-center cursor-pointer`}
           aria-label="Fullscreen"
         >
           {isFullscreen ? (
@@ -745,7 +815,11 @@ export const GameHud: React.FC<GameHudProps> = ({
         <button
           type="button"
           onClick={onPause}
-          className="min-h-[44px] min-w-[44px] px-3 rounded bg-[#0b0e14]/88 hover:bg-[#171d28] border border-white/15 text-slate-200 flex items-center justify-center gap-1.5 cursor-pointer"
+          className={`${
+            isPortraitPhone
+              ? 'min-h-[42px] min-w-[40px] px-2'
+              : 'min-h-[44px] min-w-[44px] px-3'
+          } rounded bg-[#0b0e14]/88 hover:bg-[#171d28] border border-white/15 text-slate-200 flex items-center justify-center gap-1.5 cursor-pointer`}
           aria-label="Pause"
         >
           <Pause className="w-4 h-4" />
@@ -753,7 +827,10 @@ export const GameHud: React.FC<GameHudProps> = ({
       </div>
 
       {fsBlockedMsg && (
-        <div className="absolute top-16 right-3 z-40 max-w-xs rounded-lg bg-[#101622]/96 border border-amber-400/50 p-3 shadow-2xl text-xs text-slate-200 pointer-events-auto flex flex-col gap-2">
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="absolute top-14 right-2 sm:top-16 sm:right-3 z-40 max-w-xs rounded-lg bg-[#101622]/96 border border-amber-400/50 p-3 shadow-2xl text-xs text-slate-200 pointer-events-auto flex flex-col gap-2"
+        >
           <div className="flex items-start justify-between gap-2">
             <span>
               Вбудований фрейм блокує повний екран. Натисніть <strong className="text-white">F11</strong> або відкрийте гру в окремій вкладці:
@@ -761,7 +838,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             <button
               type="button"
               onClick={() => setFsBlockedMsg(false)}
-              className="text-slate-400 hover:text-white px-1 cursor-pointer"
+              className="text-slate-400 hover:text-white px-2 py-1 cursor-pointer"
             >
               ✕
             </button>
@@ -770,7 +847,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             href={window.location.href}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded bg-sky-600 hover:bg-sky-500 text-white font-semibold"
+            className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded bg-sky-600 hover:bg-sky-500 text-white font-semibold"
           >
             <ExternalLink className="w-3.5 h-3.5" />
             <span>Відкрити в новій вкладці</span>
@@ -778,13 +855,19 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       )}
 
-      {/* Combat & Medical Event Feed (Top Center-Right; Bot speech moved overhead) */}
+      {/* Combat & Medical Event Feed */}
       {!editMode && snapshot.feed.length > 0 && (
-        <div className="absolute top-16 right-3 max-w-xs space-y-1 pointer-events-none text-right">
-          {snapshot.feed.slice(0, 3).map((msg) => (
+        <div
+          className={`absolute right-2 sm:right-3 space-y-1 pointer-events-none text-right ${
+            isTouch
+              ? 'top-14 max-w-[54vw] sm:max-w-xs'
+              : 'top-16 max-w-xs'
+          }`}
+        >
+          {snapshot.feed.slice(0, isTouch ? 2 : 3).map((msg) => (
             <div
               key={msg.id}
-              className={`px-2.5 py-1 rounded text-[11px] font-medium bg-[#0b0e14]/88 border ${
+              className={`px-2 py-0.5 sm:px-2.5 sm:py-1 rounded text-[10px] sm:text-[11px] font-medium bg-[#0b0e14]/88 border truncate ${
                 msg.tone === 'danger'
                   ? 'border-red-500/40 text-red-200'
                   : msg.tone === 'warn'
@@ -801,227 +884,479 @@ export const GameHud: React.FC<GameHudProps> = ({
       )}
 
       {/* Widget 1: Player Vitals & 6-Limb Trauma Mini-Diagram */}
-      <div
-        style={{
-          ...widgetStyle('vitals'),
-          transform: `translate(0, 0) scale(${hudConfig.widgets.vitals.scale})`,
-          transformOrigin: 'top left',
-        }}
-        onPointerDown={(e) => startWidgetDrag('vitals', e)}
-        onPointerMove={moveWidgetDrag}
-        onPointerUp={endWidgetDrag}
-        className={`absolute rounded-md bg-[#0b0e14]/88 border border-white/12 p-2.5 text-xs pointer-events-auto ${editBoxClass}`}
-      >
-        <div className="flex items-center gap-3">
-          {/* Mini 6-Limb Status Silhouette */}
-          <svg
-            width="28"
-            height="42"
-            viewBox="0 0 28 42"
-            onClick={() => !editMode && onOpenMedical()}
-            className="cursor-pointer shrink-0"
+      {isTouch && !editMode ? (
+        hudConfig.widgets.vitals.visible && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => onOpenMedical()}
+            style={{
+              left: `${hudConfig.widgets.vitals.xPct}%`,
+              top: `${hudConfig.widgets.vitals.yPct}%`,
+              opacity: hudConfig.widgets.vitals.opacity,
+              transform: `scale(${hudConfig.widgets.vitals.scale})`,
+              transformOrigin: 'top left',
+            }}
+            className="absolute rounded-md bg-[#0b0e14]/88 border border-white/15 px-2 py-1.5 text-xs pointer-events-auto cursor-pointer max-w-[168px] sm:max-w-[215px]"
           >
-            {(
-              [
-                ['head', 10, 1, 8, 8],
-                ['torso', 8, 10, 12, 14],
-                ['leftArm', 21, 10, 5, 13],
-                ['rightArm', 2, 10, 5, 13],
-                ['leftLeg', 15, 25, 5, 15],
-                ['rightLeg', 8, 25, 5, 15],
-              ] as [LimbId, number, number, number, number][]
-            ).map(([lid, x, y, w, h]) => {
-              const l = phys.limbs[lid];
-              const bleed = getEffectiveLimbBleed(phys, l);
-              const fill =
-                bleed > 4
-                  ? '#ef4444'
-                  : bleed > 0.4 || l.fractured || l.shrapnel > 0
-                    ? '#f59e0b'
-                    : '#10b981';
-              return <rect key={lid} x={x} y={y} width={w} height={h} rx="1.5" fill={fill} />;
-            })}
-          </svg>
+            <div className="flex items-center gap-2">
+              <svg
+                width="22"
+                height="34"
+                viewBox="0 0 28 42"
+                className="shrink-0"
+              >
+                {(
+                  [
+                    ['head', 10, 1, 8, 8],
+                    ['torso', 8, 10, 12, 14],
+                    ['leftArm', 21, 10, 5, 13],
+                    ['rightArm', 2, 10, 5, 13],
+                    ['leftLeg', 15, 25, 5, 15],
+                    ['rightLeg', 8, 25, 5, 15],
+                  ] as [LimbId, number, number, number, number][]
+                ).map(([lid, x, y, w, h]) => {
+                  const l = phys.limbs[lid];
+                  const bleed = getEffectiveLimbBleed(phys, l);
+                  const fill =
+                    bleed > 4
+                      ? '#ef4444'
+                      : bleed > 0.4 || l.fractured || l.shrapnel > 0
+                        ? '#f59e0b'
+                        : '#10b981';
+                  return (
+                    <rect key={lid} x={x} y={y} width={w} height={h} rx="1.5" fill={fill} />
+                  );
+                })}
+              </svg>
 
-          <div className="space-y-0.5 min-w-[148px]">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-slate-400">{txt('Кров')}</span>
-              <span className="font-mono-num font-bold text-red-400">
-                {hallucFrac > 0.55 && glitchSeed % 5 === 0
-                  ? txt('??? mL', 0.22)
-                  : txt(`${Math.round(phys.bloodVolumeMl)} mL`)}
-              </span>
+              <div className="min-w-[104px] sm:min-w-[138px] space-y-1">
+                <div className="flex items-center justify-between gap-1 text-[11px] font-mono-num font-bold leading-none">
+                  <span className="text-red-400">
+                    {hallucFrac > 0.55 && glitchSeed % 5 === 0
+                      ? txt('??? L', 0.22)
+                      : `${(phys.bloodVolumeMl / 1000).toFixed(1)}L`}
+                  </span>
+                  <span
+                    className={
+                      phys.consciousnessPct < 45 || phys.organHealth < 45
+                        ? 'text-red-400'
+                        : 'text-sky-300'
+                    }
+                  >
+                    {Math.round(phys.consciousnessPct)}%
+                  </span>
+                </div>
+
+                {/* Blood Progress Bar */}
+                <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full bg-red-500 transition-all"
+                    style={{
+                      width: `${Math.max(0, Math.min(100, (phys.bloodVolumeMl / phys.maxBloodMl) * 100))}%`,
+                    }}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-1 text-[10px] font-mono-num text-emerald-400 leading-none">
+                  <span>♥ {Math.round(phys.heartRateBpm)}</span>
+                  <span>{Math.round(phys.oxygenPct)}% O₂</span>
+                </div>
+              </div>
             </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-slate-400">{txt('Пульс / SpO2')}</span>
-              <span className="font-mono-num font-bold text-emerald-400">
-                {hallucFrac > 0.58 && glitchSeed % 4 === 1
-                  ? txt(`${Math.round(phys.heartRateBpm + 42)} · ??%`, 0.2)
-                  : txt(`${Math.round(phys.heartRateBpm)} · ${Math.round(phys.oxygenPct)}%`)}
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-slate-400">{txt('Свід. / Орг.')}</span>
-              <span
-                className={`font-mono-num font-bold ${
-                  phys.consciousnessPct < 45 || phys.organHealth < 45
-                    ? 'text-red-400'
-                    : 'text-sky-300'
-                }`}
-              >
-                {txt(`${Math.round(phys.consciousnessPct)}% · ${Math.round(phys.organHealth)}%`)}
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-slate-400">{txt('Імунітет')}</span>
-              <span
-                className={`font-mono-num font-bold ${
-                  phys.immunityPct < 35
-                    ? 'text-red-400'
-                    : phys.immunityPct < 65
-                      ? 'text-amber-300'
-                      : 'text-emerald-400'
-                }`}
-              >
-                {txt(
-                  `${Math.round(phys.immunityPct)}%${phys.antibioticLevel > 2 ? ' · АБХ' : ''}`,
+
+            {/* Compact Trauma Indicator Strip under Mobile Vitals (no overlap with joystick!) */}
+            {(totalBleed + phys.internalBleedRate > 0.3 ||
+              phys.pain > 20 ||
+              phys.shockLevel > 22 ||
+              anyFracture ||
+              anyShrapnel ||
+              phys.infectionPhase === 2 ||
+              phys.overdose !== 'none') && (
+              <div className="mt-1 pt-1 border-t border-white/10 flex flex-wrap items-center gap-1 text-[10px] font-bold leading-none">
+                {totalBleed + phys.internalBleedRate > 0.3 && (
+                  <span className="text-red-400 font-mono-num">
+                    🩸-{(totalBleed + phys.internalBleedRate).toFixed(1)}
+                  </span>
                 )}
-              </span>
-            </div>
-            {(totalBleed > 0.3 || phys.internalBleedRate > 0.2) && (
-              <div className="text-[11px] font-mono-num text-red-400 font-semibold">
-                {txt(`Кровотеча: -${(totalBleed + phys.internalBleedRate).toFixed(1)} mL/s`)}
-              </div>
-            )}
-            {phys.infectionPhase === 2 && (
-              <div className="text-[11px] font-semibold text-lime-300">
-                {txt(`☣ ІНФЕКЦІЯ Ф.2 (${Math.round(phys.sepsis)}% сепсис)`)}
-              </div>
-            )}
-            {worstOrgan.val < 78 && (
-              <div
-                className={`text-[11px] font-semibold ${
-                  worstOrgan.val < 42 ? 'text-red-400' : 'text-amber-300'
-                }`}
-              >
-                {txt(`⚠ ${worstOrgan.label}: ${Math.round(worstOrgan.val)}%`)}
-              </div>
-            )}
-            {phys.postWakeDebuffTimer > 0 && (
-              <div className="text-[11px] font-semibold text-sky-300">
-                {txt(`😵 Дезорієнтація (${Math.ceil(phys.postWakeDebuffTimer)}с)`)}
-              </div>
-            )}
-            {phys.overdose !== 'none' && (
-              <div className="text-[11px] font-semibold text-purple-300">
-                {txt(`ПЕРЕДОЗ (${phys.overdose.toUpperCase()})`)}
+                {anyFracture && <span className="text-orange-300">🦴</span>}
+                {anyShrapnel && <span className="text-amber-300">✕Улам</span>}
+                {phys.pain > 20 && <span className="text-amber-300">⚡</span>}
+                {phys.shockLevel > 22 && <span className="text-red-300">!Шок</span>}
+                {phys.infectionPhase === 2 && (
+                  <span className="text-lime-300">☣{Math.round(phys.sepsis)}%</span>
+                )}
+                {phys.overdose !== 'none' && (
+                  <span className="text-purple-300">ОД</span>
+                )}
               </div>
             )}
           </div>
-        </div>
-      </div>
-
-      {/* Widget 2: Weapon & Scavenged Arsenal Switcher */}
-      <div
-        style={{
-          ...widgetStyle('weapon'),
-          transform: `translate(-100%, -100%) scale(${hudConfig.widgets.weapon.scale})`,
-          transformOrigin: 'bottom right',
-        }}
-        onPointerDown={(e) => startWidgetDrag('weapon', e)}
-        onPointerMove={moveWidgetDrag}
-        onPointerUp={endWidgetDrag}
-        className={`absolute rounded-md bg-[#0b0e14]/88 border border-white/12 p-2.5 text-right pointer-events-auto ${editBoxClass}`}
-      >
-        <div className="text-xs font-display font-bold text-white">
-          {txt(activeDef.nameUk)}
-        </div>
-        <div className="text-[11px] text-slate-400 mb-1.5">
-          {activeDef.kind === 'firearm' ? (
-            <span className="font-mono-num text-sm font-bold text-amber-300">
-              {hallucFrac > 0.56 && glitchSeed % 6 === 2
-                ? txt('?? / ??', 0.2)
-                : txt(`${inventory.magAmmo[activeWeapon]} / ${inventory.reserveAmmo[activeDef.caliber]}`)}
-            </span>
-          ) : activeDef.id === 'frag_grenade' ? (
-            <span className="font-mono-num text-sm font-bold text-amber-300">
-              {txt(`x${inventory.reserveAmmo.frag}`)}
-            </span>
-          ) : (
-            <span>{txt(activeDef.nameEn)}</span>
-          )}
-        </div>
-        {/* Weapon strip */}
-        <div className="flex flex-wrap justify-end gap-1 max-w-[260px]">
-          {inventory.ownedWeapons.map((wid) => (
-            <button
-              key={wid}
-              type="button"
-              onClick={() => !editMode && onSelectWeapon(wid)}
-              className={`px-2 py-1 rounded text-[10px] font-semibold border cursor-pointer ${
-                wid === activeWeapon
-                  ? 'bg-red-600 border-red-400 text-white'
-                  : 'bg-[#161c26] border-white/10 text-slate-300 hover:text-white'
-              }`}
+        )
+      ) : (
+        <div
+          style={{
+            ...widgetStyle('vitals'),
+            transform: `translate(0, 0) scale(${hudConfig.widgets.vitals.scale})`,
+            transformOrigin: 'top left',
+          }}
+          onPointerDown={(e) => startWidgetDrag('vitals', e)}
+          onPointerMove={moveWidgetDrag}
+          onPointerUp={endWidgetDrag}
+          className={`absolute rounded-md bg-[#0b0e14]/88 border border-white/12 p-2.5 text-xs pointer-events-auto ${editBoxClass}`}
+        >
+          <div className="flex items-center gap-3">
+            {/* Mini 6-Limb Status Silhouette */}
+            <svg
+              width="28"
+              height="42"
+              viewBox="0 0 28 42"
+              onClick={() => !editMode && onOpenMedical()}
+              className="cursor-pointer shrink-0"
             >
-              {WEAPON_DEFS[wid].nameUk.split(' ')[0]}
-            </button>
-          ))}
+              {(
+                [
+                  ['head', 10, 1, 8, 8],
+                  ['torso', 8, 10, 12, 14],
+                  ['leftArm', 21, 10, 5, 13],
+                  ['rightArm', 2, 10, 5, 13],
+                  ['leftLeg', 15, 25, 5, 15],
+                  ['rightLeg', 8, 25, 5, 15],
+                ] as [LimbId, number, number, number, number][]
+              ).map(([lid, x, y, w, h]) => {
+                const l = phys.limbs[lid];
+                const bleed = getEffectiveLimbBleed(phys, l);
+                const fill =
+                  bleed > 4
+                    ? '#ef4444'
+                    : bleed > 0.4 || l.fractured || l.shrapnel > 0
+                      ? '#f59e0b'
+                      : '#10b981';
+                return <rect key={lid} x={x} y={y} width={w} height={h} rx="1.5" fill={fill} />;
+              })}
+            </svg>
+
+            <div className="space-y-0.5 min-w-[148px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-400">{txt('Кров')}</span>
+                <span className="font-mono-num font-bold text-red-400">
+                  {hallucFrac > 0.55 && glitchSeed % 5 === 0
+                    ? txt('??? mL', 0.22)
+                    : txt(`${Math.round(phys.bloodVolumeMl)} mL`)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-400">{txt('Пульс / SpO2')}</span>
+                <span className="font-mono-num font-bold text-emerald-400">
+                  {hallucFrac > 0.58 && glitchSeed % 4 === 1
+                    ? txt(`${Math.round(phys.heartRateBpm + 42)} · ??%`, 0.2)
+                    : txt(`${Math.round(phys.heartRateBpm)} · ${Math.round(phys.oxygenPct)}%`)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-400">{txt('Свід. / Орг.')}</span>
+                <span
+                  className={`font-mono-num font-bold ${
+                    phys.consciousnessPct < 45 || phys.organHealth < 45
+                      ? 'text-red-400'
+                      : 'text-sky-300'
+                  }`}
+                >
+                  {txt(`${Math.round(phys.consciousnessPct)}% · ${Math.round(phys.organHealth)}%`)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-400">{txt('Імунітет')}</span>
+                <span
+                  className={`font-mono-num font-bold ${
+                    phys.immunityPct < 35
+                      ? 'text-red-400'
+                      : phys.immunityPct < 65
+                        ? 'text-amber-300'
+                        : 'text-emerald-400'
+                  }`}
+                >
+                  {txt(
+                    `${Math.round(phys.immunityPct)}%${phys.antibioticLevel > 2 ? ' · АБХ' : ''}`,
+                  )}
+                </span>
+              </div>
+              {(totalBleed > 0.3 || phys.internalBleedRate > 0.2) && (
+                <div className="text-[11px] font-mono-num text-red-400 font-semibold">
+                  {txt(`Кровотеча: -${(totalBleed + phys.internalBleedRate).toFixed(1)} mL/s`)}
+                </div>
+              )}
+              {phys.infectionPhase === 2 && (
+                <div className="text-[11px] font-semibold text-lime-300">
+                  {txt(`☣ ІНФЕКЦІЯ Ф.2 (${Math.round(phys.sepsis)}% сепсис)`)}
+                </div>
+              )}
+              {worstOrgan.val < 78 && (
+                <div
+                  className={`text-[11px] font-semibold ${
+                    worstOrgan.val < 42 ? 'text-red-400' : 'text-amber-300'
+                  }`}
+                >
+                  {txt(`⚠ ${worstOrgan.label}: ${Math.round(worstOrgan.val)}%`)}
+                </div>
+              )}
+              {phys.postWakeDebuffTimer > 0 && (
+                <div className="text-[11px] font-semibold text-sky-300">
+                  {txt(`😵 Дезорієнтація (${Math.ceil(phys.postWakeDebuffTimer)}с)`)}
+                </div>
+              )}
+              {phys.overdose !== 'none' && (
+                <div className="text-[11px] font-semibold text-purple-300">
+                  {txt(`ПЕРЕДОЗ (${phys.overdose.toUpperCase()})`)}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
-      </div>
+      )}
 
-      {/* Widget: Med Bay Quick Button */}
-      <button
-        type="button"
-        style={widgetStyle('btn_med')}
-        onPointerDown={(e) => {
-          if (editMode) startWidgetDrag('btn_med', e);
-        }}
-        onPointerMove={moveWidgetDrag}
-        onPointerUp={endWidgetDrag}
-        onClick={() => !editMode && onOpenMedical()}
-        className={`absolute min-h-[44px] px-3 py-2 rounded-md bg-[#0b0e14]/90 border border-emerald-500/40 text-emerald-300 text-xs font-semibold flex items-center gap-1.5 pointer-events-auto cursor-pointer ${editBoxClass}`}
-      >
-        <HeartPulse className="w-4 h-4" />
-        <span>Медицина (Tab)</span>
-      </button>
+      {/* Widget 2 + Quick Actions: Desktop Individual Widgets OR Mobile Unified Bottom-Center Tactical Dock */}
+      {isTouch && !editMode ? (
+        <>
+          {/* Expandable Mobile Weapon Drawer above Dock */}
+          {weaponPickerOpen && (
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              className="absolute bottom-24 sm:bottom-16 left-1/2 -translate-x-1/2 z-30 w-[92vw] max-w-sm rounded-lg bg-[#0b0e14]/96 border border-white/20 p-2 shadow-2xl pointer-events-auto"
+            >
+              <div className="grid grid-cols-2 gap-1.5">
+                {inventory.ownedWeapons.map((wid) => {
+                  const def = WEAPON_DEFS[wid];
+                  return (
+                    <button
+                      key={wid}
+                      type="button"
+                      onClick={() => {
+                        onSelectWeapon(wid);
+                        setWeaponPickerOpen(false);
+                      }}
+                      className={`min-h-[44px] px-2.5 py-1.5 rounded text-left border cursor-pointer flex items-center justify-between gap-1 ${
+                        wid === activeWeapon
+                          ? 'bg-red-600/90 border-red-400 text-white'
+                          : 'bg-[#151c27] border-white/10 text-slate-200'
+                      }`}
+                    >
+                      <span className="text-xs font-bold truncate">{def.nameUk}</span>
+                      {def.kind === 'firearm' && (
+                        <span className="text-[10px] font-mono-num opacity-85 shrink-0">
+                          {inventory.magAmmo[wid]}/{inventory.reserveAmmo[def.caliber]}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
-      {/* Widget: Backpack Inventory Button */}
-      <button
-        type="button"
-        style={widgetStyle('btn_inventory')}
-        onPointerDown={(e) => {
-          if (editMode) startWidgetDrag('btn_inventory', e);
-        }}
-        onPointerMove={moveWidgetDrag}
-        onPointerUp={endWidgetDrag}
-        onClick={() => !editMode && onOpenInventory()}
-        className={`absolute min-h-[44px] px-3 py-2 rounded-md bg-[#0b0e14]/90 border border-sky-500/40 text-sky-300 text-xs font-semibold flex items-center gap-1.5 pointer-events-auto cursor-pointer ${editBoxClass}`}
-      >
-        <Backpack className="w-4 h-4" />
-        <span>
-          Інвентар (I) · {inventory.totalWeightKg.toFixed(1)}kg
-        </span>
-      </button>
+          {/* Bottom-Center Clean Mobile Tactical Dock */}
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className={`absolute bottom-2 left-1/2 -translate-x-1/2 z-25 pointer-events-auto flex ${
+              isPortraitPhone
+                ? 'flex-col items-center gap-1.5 w-[94vw] max-w-[360px]'
+                : 'flex-row items-center gap-2'
+            }`}
+          >
+            {/* Compact Weapon Switcher Pill-Free Strip */}
+            {hudConfig.widgets.weapon.visible && (
+              <div className="flex items-center rounded-md bg-[#0b0e14]/90 border border-white/15 overflow-hidden shadow-lg">
+                <button
+                  type="button"
+                  onClick={() => cycleWeapon(-1)}
+                  className="min-w-[40px] min-h-[44px] flex items-center justify-center text-slate-300 hover:bg-white/10 active:bg-white/15 cursor-pointer"
+                  aria-label="Попередня зброя"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
 
-      {/* Widget: Gesture Communication Button */}
-      <button
-        type="button"
-        style={widgetStyle('btn_gesture')}
-        onPointerDown={(e) => {
-          if (editMode) startWidgetDrag('btn_gesture', e);
-        }}
-        onPointerMove={moveWidgetDrag}
-        onPointerUp={endWidgetDrag}
-        onClick={() => !editMode && setGestureOpen((v) => !v)}
-        className={`absolute min-h-[44px] px-3 py-2 rounded-md bg-[#0b0e14]/90 border border-amber-500/40 text-amber-300 text-xs font-semibold flex items-center gap-1.5 pointer-events-auto cursor-pointer ${editBoxClass}`}
-      >
-        <Hand className="w-4 h-4" />
-        <span>Жести (G)</span>
-      </button>
+                <button
+                  type="button"
+                  onClick={() => setWeaponPickerOpen((v) => !v)}
+                  className="min-h-[44px] px-2.5 flex items-center gap-2 text-left cursor-pointer hover:bg-white/5"
+                >
+                  <div className="leading-tight">
+                    <div className="text-[11px] font-display font-bold text-white max-w-[110px] truncate">
+                      {txt(activeDef.nameUk)}
+                    </div>
+                    <div className="text-[11px] font-mono-num font-bold text-amber-300">
+                      {activeDef.kind === 'firearm'
+                        ? txt(`${inventory.magAmmo[activeWeapon]} / ${inventory.reserveAmmo[activeDef.caliber]}`)
+                        : activeDef.id === 'frag_grenade'
+                          ? txt(`x${inventory.reserveAmmo.frag}`)
+                          : txt(activeDef.nameEn)}
+                    </div>
+                  </div>
+                  <ChevronUp
+                    className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                      weaponPickerOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
 
-      {/* Casualties: Unknown Bottom Moodle Status Strip (PC & non-edit) */}
-      {!editMode && snapshot.phase === 'playing' && (
+                <button
+                  type="button"
+                  onClick={() => cycleWeapon(1)}
+                  className="min-w-[40px] min-h-[44px] flex items-center justify-center text-slate-300 hover:bg-white/10 active:bg-white/15 cursor-pointer"
+                  aria-label="Наступна зброя"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
+            {/* Quick Med / Bag / Gesture Buttons */}
+            <div className="flex items-center gap-1.5">
+              {hudConfig.widgets.btn_med.visible && (
+                <button
+                  type="button"
+                  onClick={onOpenMedical}
+                  className={`min-h-[44px] px-3 rounded-md border text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-lg ${
+                    totalBleed + phys.internalBleedRate > 0.3 ||
+                    anyFracture ||
+                    anyShrapnel ||
+                    phys.consciousnessPct < 65
+                      ? 'bg-red-950/92 border-red-400 text-red-200 animate-pulse'
+                      : 'bg-[#0b0e14]/90 border-emerald-500/45 text-emerald-300'
+                  }`}
+                >
+                  <HeartPulse className="w-4 h-4 shrink-0" />
+                  <span>Мед</span>
+                </button>
+              )}
+
+              {hudConfig.widgets.btn_inventory.visible && (
+                <button
+                  type="button"
+                  onClick={onOpenInventory}
+                  className="min-h-[44px] px-3 rounded-md bg-[#0b0e14]/90 border border-sky-500/45 text-sky-300 text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-lg"
+                >
+                  <Backpack className="w-4 h-4 shrink-0" />
+                  <span>Сумка</span>
+                </button>
+              )}
+
+              {hudConfig.widgets.btn_gesture.visible && (
+                <button
+                  type="button"
+                  onClick={() => setGestureOpen((v) => !v)}
+                  className="min-h-[44px] px-3 rounded-md bg-[#0b0e14]/90 border border-amber-500/45 text-amber-300 text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-lg"
+                >
+                  <Hand className="w-4 h-4 shrink-0" />
+                  <span>Жест</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </>
+      ) : (
+        <>
+          {/* Widget 2: Desktop Weapon & Scavenged Arsenal Switcher */}
+          <div
+            style={{
+              ...widgetStyle('weapon'),
+              transform: `translate(-100%, -100%) scale(${hudConfig.widgets.weapon.scale})`,
+              transformOrigin: 'bottom right',
+            }}
+            onPointerDown={(e) => startWidgetDrag('weapon', e)}
+            onPointerMove={moveWidgetDrag}
+            onPointerUp={endWidgetDrag}
+            className={`absolute rounded-md bg-[#0b0e14]/88 border border-white/12 p-2.5 text-right pointer-events-auto ${editBoxClass}`}
+          >
+            <div className="text-xs font-display font-bold text-white">
+              {txt(activeDef.nameUk)}
+            </div>
+            <div className="text-[11px] text-slate-400 mb-1.5">
+              {activeDef.kind === 'firearm' ? (
+                <span className="font-mono-num text-sm font-bold text-amber-300">
+                  {hallucFrac > 0.56 && glitchSeed % 6 === 2
+                    ? txt('?? / ??', 0.2)
+                    : txt(`${inventory.magAmmo[activeWeapon]} / ${inventory.reserveAmmo[activeDef.caliber]}`)}
+                </span>
+              ) : activeDef.id === 'frag_grenade' ? (
+                <span className="font-mono-num text-sm font-bold text-amber-300">
+                  {txt(`x${inventory.reserveAmmo.frag}`)}
+                </span>
+              ) : (
+                <span>{txt(activeDef.nameEn)}</span>
+              )}
+            </div>
+            <div className="flex flex-wrap justify-end gap-1 max-w-[260px]">
+              {inventory.ownedWeapons.map((wid) => (
+                <button
+                  key={wid}
+                  type="button"
+                  onClick={() => !editMode && onSelectWeapon(wid)}
+                  className={`px-2 py-1 rounded text-[10px] font-semibold border cursor-pointer ${
+                    wid === activeWeapon
+                      ? 'bg-red-600 border-red-400 text-white'
+                      : 'bg-[#161c26] border-white/10 text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {WEAPON_DEFS[wid].nameUk.split(' ')[0]}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Widget: Med Bay Quick Button */}
+          <button
+            type="button"
+            style={widgetStyle('btn_med')}
+            onPointerDown={(e) => {
+              if (editMode) startWidgetDrag('btn_med', e);
+            }}
+            onPointerMove={moveWidgetDrag}
+            onPointerUp={endWidgetDrag}
+            onClick={() => !editMode && onOpenMedical()}
+            className={`absolute min-h-[44px] px-3 py-2 rounded-md bg-[#0b0e14]/90 border border-emerald-500/40 text-emerald-300 text-xs font-semibold flex items-center gap-1.5 pointer-events-auto cursor-pointer ${editBoxClass}`}
+          >
+            <HeartPulse className="w-4 h-4" />
+            <span>Медицина (Tab)</span>
+          </button>
+
+          {/* Widget: Backpack Inventory Button */}
+          <button
+            type="button"
+            style={widgetStyle('btn_inventory')}
+            onPointerDown={(e) => {
+              if (editMode) startWidgetDrag('btn_inventory', e);
+            }}
+            onPointerMove={moveWidgetDrag}
+            onPointerUp={endWidgetDrag}
+            onClick={() => !editMode && onOpenInventory()}
+            className={`absolute min-h-[44px] px-3 py-2 rounded-md bg-[#0b0e14]/90 border border-sky-500/40 text-sky-300 text-xs font-semibold flex items-center gap-1.5 pointer-events-auto cursor-pointer ${editBoxClass}`}
+          >
+            <Backpack className="w-4 h-4" />
+            <span>
+              Інвентар (I) · {inventory.totalWeightKg.toFixed(1)}kg
+            </span>
+          </button>
+
+          {/* Widget: Gesture Communication Button */}
+          <button
+            type="button"
+            style={widgetStyle('btn_gesture')}
+            onPointerDown={(e) => {
+              if (editMode) startWidgetDrag('btn_gesture', e);
+            }}
+            onPointerMove={moveWidgetDrag}
+            onPointerUp={endWidgetDrag}
+            onClick={() => !editMode && setGestureOpen((v) => !v)}
+            className={`absolute min-h-[44px] px-3 py-2 rounded-md bg-[#0b0e14]/90 border border-amber-500/40 text-amber-300 text-xs font-semibold flex items-center gap-1.5 pointer-events-auto cursor-pointer ${editBoxClass}`}
+          >
+            <Hand className="w-4 h-4" />
+            <span>Жести (G)</span>
+          </button>
+        </>
+      )}
+
+      {/* PC Bottom Moodle Status Strip (desktop only; mobile shows moodles inside compact top vitals so it never collides with joystick) */}
+      {!isTouch && !editMode && snapshot.phase === 'playing' && (
         <div className="absolute bottom-3 left-3 flex items-center gap-1.5 pointer-events-auto">
           <button
             type="button"
@@ -1101,7 +1436,10 @@ export const GameHud: React.FC<GameHudProps> = ({
 
       {/* Gesture Communication Radial / Grid Popover */}
       {gestureOpen && !editMode && (
-        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-30 w-80 max-w-[92vw] rounded-lg bg-[#0d1118]/96 border border-white/20 p-3 shadow-2xl pointer-events-auto">
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-35 w-80 max-w-[92vw] rounded-lg bg-[#0d1118]/96 border border-white/20 p-3 shadow-2xl pointer-events-auto"
+        >
           <div className="flex items-center justify-between mb-2">
             <span className="font-display text-xs font-bold text-white uppercase">
               Комунікація з ботами / Gestures
@@ -1109,7 +1447,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             <button
               type="button"
               onClick={() => setGestureOpen(false)}
-              className="text-xs text-slate-400 hover:text-white px-2 py-1 cursor-pointer"
+              className="min-w-[36px] min-h-[36px] text-xs text-slate-400 hover:text-white px-2 py-1 cursor-pointer"
             >
               ✕
             </button>
@@ -1141,6 +1479,7 @@ export const GameHud: React.FC<GameHudProps> = ({
           type="button"
           style={widgetStyle('btn_interact')}
           onPointerDown={(e) => {
+            e.stopPropagation();
             if (editMode) startWidgetDrag('btn_interact', e);
           }}
           onPointerMove={moveWidgetDrag}
@@ -1150,15 +1489,19 @@ export const GameHud: React.FC<GameHudProps> = ({
             if (snapshot.nearbyPrompt?.type === 'loot') onOpenLoot();
             else setGestureOpen(true);
           }}
-          className={`absolute min-h-[44px] px-4 py-2 rounded-md bg-[#0b0e14]/92 border border-amber-400/50 text-white text-xs font-semibold flex items-center gap-2 pointer-events-auto cursor-pointer ${editBoxClass}`}
+          className={`absolute min-h-[44px] px-4 py-2 rounded-md bg-[#0b0e14]/92 border border-amber-400/50 text-white text-xs font-semibold flex items-center gap-2 pointer-events-auto cursor-pointer shadow-lg ${editBoxClass}`}
         >
-          <PackageOpen className="w-4 h-4 text-amber-400" />
-          <span>
+          <PackageOpen className="w-4 h-4 text-amber-400 shrink-0" />
+          <span className="whitespace-nowrap">
             {editMode
               ? 'Кнопка дії / Interact'
               : snapshot.nearbyPrompt?.type === 'loot'
-                ? txt(`[E] Обшукати: ${snapshot.nearbyPrompt.labelUk}`)
-                : txt(`${snapshot.nearbyPrompt?.labelUk ?? ''} — [G] Жести`)}
+                ? txt(
+                    isTouch
+                      ? `Обшукати: ${snapshot.nearbyPrompt.labelUk}`
+                      : `[E] Обшукати: ${snapshot.nearbyPrompt.labelUk}`,
+                  )
+                : txt(`${snapshot.nearbyPrompt?.labelUk ?? ''} — Жести`)}
           </span>
         </button>
       )}
@@ -1166,10 +1509,11 @@ export const GameHud: React.FC<GameHudProps> = ({
       {/* Touch Controls (Rendered in Touch Mode or HUD Edit Mode) */}
       {(isTouch || editMode) && (
         <>
-          {/* Virtual Dynamic Movement Joystick */}
+          {/* Virtual Movement Joystick (with outer forward Sprint Zone) */}
           <div
             style={widgetStyle('joystick')}
             onPointerDown={(e) => {
+              e.stopPropagation();
               if (editMode) {
                 startWidgetDrag('joystick', e);
                 return;
@@ -1196,8 +1540,11 @@ export const GameHud: React.FC<GameHudProps> = ({
                 dx = (dx / dist) * maxR;
                 dy = (dy / dist) * maxR;
               }
+              const nx = dx / maxR;
+              const ny = dy / maxR;
               setJoyKnob({ x: dx, y: dy });
-              onTouchMove(dx / maxR, dy / maxR);
+              setJoySprint(ny < -0.82 && Math.hypot(nx, ny) > 0.88);
+              onTouchMove(nx, ny);
             }}
             onPointerUp={(e) => {
               if (editMode) {
@@ -1207,57 +1554,115 @@ export const GameHud: React.FC<GameHudProps> = ({
               if (joyPointerId.current === e.pointerId) {
                 joyPointerId.current = null;
                 setJoyKnob({ x: 0, y: 0 });
+                setJoySprint(false);
                 onTouchMove(0, 0);
               }
             }}
-            onPointerCancel={() => {
-              joyPointerId.current = null;
-              setJoyKnob({ x: 0, y: 0 });
-              onTouchMove(0, 0);
+            onPointerCancel={(e) => {
+              if (joyPointerId.current === e.pointerId) {
+                joyPointerId.current = null;
+                setJoyKnob({ x: 0, y: 0 });
+                setJoySprint(false);
+                onTouchMove(0, 0);
+              }
             }}
-            className={`absolute w-28 h-28 rounded-full bg-[#0b0e14]/70 border-2 border-white/20 flex items-center justify-center pointer-events-auto touch-none ${editBoxClass}`}
+            className={`absolute w-28 h-28 rounded-full bg-[#0b0e14]/70 border-2 flex items-center justify-center pointer-events-auto touch-none transition-colors ${
+              joySprint ? 'border-amber-400/80 shadow-[0_0_14px_rgba(251,191,36,0.35)]' : 'border-white/20'
+            } ${editBoxClass}`}
           >
+            <span
+              className={`absolute top-1 text-[9px] font-bold tracking-wider pointer-events-none ${
+                joySprint ? 'text-amber-300' : 'text-slate-500'
+              }`}
+            >
+              БІГ
+            </span>
             <div
-              className="w-11 h-11 rounded-full bg-white/80 border border-slate-900 pointer-events-none"
+              className="w-11 h-11 rounded-full bg-white/82 border border-slate-900 pointer-events-none shadow"
               style={{
                 transform: `translate(${joyKnob.x}px, ${joyKnob.y}px)`,
               }}
             />
           </div>
 
-          {/* Touch Fire Button */}
+          {/* Touch Fire Button — SIMULTANEOUS FIRE + SAME-FINGER CAMERA AIM */}
           <button
             type="button"
             style={widgetStyle('btn_fire')}
             onPointerDown={(e) => {
+              e.stopPropagation();
               if (editMode) {
                 startWidgetDrag('btn_fire', e);
                 return;
               }
               (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+              fireLookRef.current = {
+                id: e.pointerId,
+                x: e.clientX,
+                y: e.clientY,
+              };
+              setFireHeldUi(true);
               onTouchFire(true);
             }}
-            onPointerMove={moveWidgetDrag}
-            onPointerUp={() => {
-              if (editMode) endWidgetDrag();
-              else onTouchFire(false);
+            onPointerMove={(e) => {
+              if (editMode) {
+                moveWidgetDrag(e);
+                return;
+              }
+              if (fireLookRef.current && fireLookRef.current.id === e.pointerId) {
+                const dx = e.clientX - fireLookRef.current.x;
+                const dy = e.clientY - fireLookRef.current.y;
+                fireLookRef.current.x = e.clientX;
+                fireLookRef.current.y = e.clientY;
+                if (dx !== 0 || dy !== 0) {
+                  onTouchLookDelta(dx, dy);
+                }
+              }
             }}
-            onPointerCancel={() => onTouchFire(false)}
-            className={`absolute w-16 h-16 rounded-full bg-red-600/88 border-2 border-red-300/70 text-white flex items-center justify-center pointer-events-auto touch-none ${editBoxClass}`}
+            onPointerUp={(e) => {
+              if (editMode) {
+                endWidgetDrag();
+                return;
+              }
+              if (fireLookRef.current?.id === e.pointerId) {
+                fireLookRef.current = null;
+                setFireHeldUi(false);
+                onTouchFire(false);
+              }
+            }}
+            onPointerCancel={(e) => {
+              if (fireLookRef.current?.id === e.pointerId) {
+                fireLookRef.current = null;
+                setFireHeldUi(false);
+                onTouchFire(false);
+              }
+            }}
+            className={`absolute w-[70px] h-[70px] rounded-full border-2 text-white flex items-center justify-center pointer-events-auto touch-none transition-transform ${
+              fireHeldUi
+                ? 'bg-red-500 border-white scale-95 shadow-[0_0_18px_rgba(239,68,68,0.65)]'
+                : 'bg-red-600/88 border-red-300/75'
+            } ${editBoxClass}`}
             aria-label="Fire"
           >
-            <Crosshair className="w-7 h-7" />
+            <Crosshair className="w-7 h-7 pointer-events-none" />
           </button>
 
           {/* Touch ADS Button */}
           <button
             type="button"
             style={widgetStyle('btn_ads')}
-            onPointerDown={(e) => editMode && startWidgetDrag('btn_ads', e)}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              if (editMode) startWidgetDrag('btn_ads', e);
+            }}
             onPointerMove={moveWidgetDrag}
             onPointerUp={endWidgetDrag}
             onClick={() => !editMode && onToggleAds()}
-            className={`absolute min-w-[48px] min-h-[48px] rounded-full bg-[#0b0e14]/85 border border-white/25 text-[11px] font-bold text-white pointer-events-auto ${editBoxClass}`}
+            className={`absolute min-w-[50px] min-h-[50px] rounded-full border text-[11px] font-bold pointer-events-auto touch-none cursor-pointer ${
+              snapshot.isAiming
+                ? 'bg-sky-600/90 border-sky-300 text-white shadow-[0_0_12px_rgba(56,189,248,0.45)]'
+                : 'bg-[#0b0e14]/85 border-white/25 text-white'
+            } ${editBoxClass}`}
           >
             ADS
           </button>
@@ -1266,40 +1671,53 @@ export const GameHud: React.FC<GameHudProps> = ({
           <button
             type="button"
             style={widgetStyle('btn_reload')}
-            onPointerDown={(e) => editMode && startWidgetDrag('btn_reload', e)}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              if (editMode) startWidgetDrag('btn_reload', e);
+            }}
             onPointerMove={moveWidgetDrag}
             onPointerUp={endWidgetDrag}
             onClick={() => !editMode && onReload()}
-            className={`absolute min-w-[46px] min-h-[46px] rounded-full bg-[#0b0e14]/85 border border-white/25 text-white flex items-center justify-center pointer-events-auto ${editBoxClass}`}
+            className={`absolute min-w-[48px] min-h-[48px] rounded-full bg-[#0b0e14]/85 border border-white/25 text-white flex items-center justify-center pointer-events-auto touch-none cursor-pointer ${editBoxClass}`}
             aria-label="Reload"
           >
-            <RotateCcw className="w-4 h-4" />
+            <RotateCcw className={`w-4 h-4 ${snapshot.isReloading ? 'animate-spin text-amber-300' : ''}`} />
           </button>
 
           {/* Touch Jump */}
           <button
             type="button"
             style={widgetStyle('btn_jump')}
-            onPointerDown={(e) => editMode && startWidgetDrag('btn_jump', e)}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              if (editMode) startWidgetDrag('btn_jump', e);
+            }}
             onPointerMove={moveWidgetDrag}
             onPointerUp={endWidgetDrag}
             onClick={() => !editMode && onJump()}
-            className={`absolute min-w-[46px] min-h-[46px] rounded-full bg-[#0b0e14]/85 border border-white/25 text-[11px] font-bold text-white pointer-events-auto ${editBoxClass}`}
+            className={`absolute min-w-[48px] min-h-[48px] rounded-full bg-[#0b0e14]/85 border border-white/25 text-[11px] font-bold text-white pointer-events-auto touch-none cursor-pointer ${editBoxClass}`}
           >
-            UP
+            СТР
           </button>
 
           {/* Touch Crouch */}
           <button
             type="button"
             style={widgetStyle('btn_crouch')}
-            onPointerDown={(e) => editMode && startWidgetDrag('btn_crouch', e)}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              if (editMode) startWidgetDrag('btn_crouch', e);
+            }}
             onPointerMove={moveWidgetDrag}
             onPointerUp={endWidgetDrag}
             onClick={() => !editMode && onCrouch()}
-            className={`absolute min-w-[46px] min-h-[46px] rounded-full bg-[#0b0e14]/85 border border-white/25 text-[10px] font-bold text-white pointer-events-auto ${editBoxClass}`}
+            className={`absolute min-w-[48px] min-h-[48px] rounded-full border text-[10px] font-bold pointer-events-auto touch-none cursor-pointer ${
+              snapshot.isCrouching
+                ? 'bg-amber-600/90 border-amber-300 text-white'
+                : 'bg-[#0b0e14]/85 border-white/25 text-white'
+            } ${editBoxClass}`}
           >
-            {snapshot.isCrouching ? 'STAND' : 'DUCK'}
+            {snapshot.isCrouching ? 'ВСТ' : 'СІСТ'}
           </button>
 
           {/* Reality Crusher Fling Button */}
@@ -1307,15 +1725,16 @@ export const GameHud: React.FC<GameHudProps> = ({
             <button
               type="button"
               style={widgetStyle('btn_crusher_push')}
-              onPointerDown={(e) =>
-                editMode && startWidgetDrag('btn_crusher_push', e)
-              }
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                if (editMode) startWidgetDrag('btn_crusher_push', e);
+              }}
               onPointerMove={moveWidgetDrag}
               onPointerUp={endWidgetDrag}
               onClick={() => !editMode && onCrusherThrow()}
-              className={`absolute min-h-[44px] px-3 rounded-md bg-sky-600/90 border border-sky-300 text-xs font-bold text-white pointer-events-auto ${editBoxClass}`}
+              className={`absolute min-h-[44px] px-3 rounded-md bg-sky-600/90 border border-sky-300 text-xs font-bold text-white pointer-events-auto touch-none cursor-pointer ${editBoxClass}`}
             >
-              Кинути / Fling
+              Кинути
             </button>
           )}
         </>

@@ -61,7 +61,7 @@ export default function App() {
     snapshot.physiology.consciousness !== 'dead';
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-[#0b0e13]">
+    <div className="relative w-screen h-[100dvh] overflow-hidden bg-[#0b0e13]">
       {/* Isolated WebGL Viewport Container */}
       <div ref={canvasMountRef} className="w-full h-full" />
 
